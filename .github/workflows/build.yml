@@ -1,9 +1,9 @@
 name: Build
 
 # The test suite on every pull request to main, and on every push to main, where the package is
-# also packed, kept as a run artifact and published to GitHub Packages. Three platforms because they differ underneath a byte
-# reader: growth races between an input's length and its settled flag surfaced only on Windows in
-# Argonaut, and hosts map files differently on each.
+# also packed, kept as a run artifact and published to GitHub Packages. Three platforms because
+# they differ underneath a byte reader: growth races between an input's length and its settled
+# flag surfaced only on Windows in Argonaut, and hosts map files differently on each.
 #
 # A pull request that only changes Markdown skips the suite. If this check is ever made required,
 # move the filter inside the job instead - a workflow skipped by its paths never reports, and a
