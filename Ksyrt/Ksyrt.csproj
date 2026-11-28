@@ -10,6 +10,8 @@
 
     <IsPackable>true</IsPackable>
     <PackageId>Ksyrt</PackageId>
+    <!-- CI adds a prerelease suffix (ci.<run>); a release drops it. -->
+    <VersionPrefix>0.1.0</VersionPrefix>
     <Authors>Marc Evans</Authors>
     <Description>A Kaitai Struct runtime: reads binary formats described by .ksy files by interpreting them, lazily, over inputs of many gigabytes, with no code generation.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
