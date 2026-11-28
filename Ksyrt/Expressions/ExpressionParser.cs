@@ -127,6 +127,7 @@ public static class ExpressionParser
 
         private ExpressionSyntax? ParseTernary()
         {
+            var start = this.Current.Offset;
             var condition = this.ParseOr();
             if (condition is null || this.Current.Kind != LexemeKind.Question)
             {
@@ -147,7 +148,7 @@ public static class ExpressionParser
 
             var colon = this.Take();
             var whenFalse = this.ParseOperand(colon, this.ParseTernary);
-            return whenFalse is null ? null : new ConditionalSyntax(condition.Offset, End(whenFalse) - condition.Offset, condition, whenTrue, whenFalse);
+            return whenFalse is null ? null : new ConditionalSyntax(start, this.LastEnd - start, condition, whenTrue, whenFalse);
         }
 
         private ExpressionSyntax? ParseOr() => this.ParseLeftAssociative(this.ParseAnd, static kind => kind == LexemeKind.Or ? BinaryOperator.Or : null);
@@ -163,11 +164,12 @@ public static class ExpressionParser
 
             var not = this.Take();
             var operand = this.ParseOperand(not, this.ParseNot);
-            return operand is null ? null : new UnarySyntax(not.Offset, End(operand) - not.Offset, UnaryOperator.Not, operand);
+            return operand is null ? null : new UnarySyntax(not.Offset, this.LastEnd - not.Offset, UnaryOperator.Not, operand);
         }
 
         private ExpressionSyntax? ParseComparison()
         {
+            var start = this.Current.Offset;
             var left = this.ParseBitOr();
             if (left is null || ComparisonOf(this.Current.Kind) is not { } op)
             {
@@ -186,7 +188,7 @@ public static class ExpressionParser
                 return this.Fail(this.Current, "Comparisons do not chain: write 'a < b and b < c'.");
             }
 
-            return new BinarySyntax(left.Offset, End(right) - left.Offset, op, operatorLexeme.Offset, left, right);
+            return new BinarySyntax(start, this.LastEnd - start, op, operatorLexeme.Offset, left, right);
         }
 
         private ExpressionSyntax? ParseBitOr() => this.ParseLeftAssociative(this.ParseBitXor, static kind => kind == LexemeKind.Pipe ? BinaryOperator.BitOr : null);
@@ -219,6 +221,7 @@ public static class ExpressionParser
 
         private ExpressionSyntax? ParseLeftAssociative(Func<ExpressionSyntax?> operand, Func<LexemeKind, BinaryOperator?> operatorOf)
         {
+            var start = this.Current.Offset;
             var left = operand();
             while (left is not null && operatorOf(this.Current.Kind) is { } op)
             {
@@ -229,7 +232,7 @@ public static class ExpressionParser
                     return null;
                 }
 
-                left = new BinarySyntax(left.Offset, End(right) - left.Offset, op, operatorLexeme.Offset, left, right);
+                left = new BinarySyntax(start, this.LastEnd - start, op, operatorLexeme.Offset, left, right);
             }
 
             return left;
@@ -251,11 +254,12 @@ public static class ExpressionParser
 
             var operatorLexeme = this.Take();
             var operand = this.ParseOperand(operatorLexeme, this.ParseUnary);
-            return operand is null ? null : new UnarySyntax(operatorLexeme.Offset, End(operand) - operatorLexeme.Offset, op.Value, operand);
+            return operand is null ? null : new UnarySyntax(operatorLexeme.Offset, this.LastEnd - operatorLexeme.Offset, op.Value, operand);
         }
 
         private ExpressionSyntax? ParsePostfix()
         {
+            var start = this.Current.Offset;
             var target = this.ParsePrimary();
             while (target is not null)
             {
@@ -276,7 +280,7 @@ public static class ExpressionParser
                             return null;
                         }
 
-                        target = new CastSyntax(target.Offset, this.lexemes[this.next - 1].End - target.Offset, target, targetType);
+                        target = new CastSyntax(start, this.LastEnd - start, target, targetType);
                     }
                     else if (this.Current.Kind == LexemeKind.OpenParen)
                     {
@@ -286,11 +290,11 @@ public static class ExpressionParser
                             return null;
                         }
 
-                        target = new CallSyntax(target.Offset, this.lexemes[this.next - 1].End - target.Offset, target, name.Text!, name.Offset, arguments);
+                        target = new CallSyntax(start, this.LastEnd - start, target, name.Text!, name.Offset, arguments);
                     }
                     else
                     {
-                        target = new MemberSyntax(target.Offset, name.End - target.Offset, target, name.Text!, name.Offset);
+                        target = new MemberSyntax(start, this.LastEnd - start, target, name.Text!, name.Offset);
                     }
                 }
                 else if (this.Current.Kind == LexemeKind.OpenBracket)
@@ -307,8 +311,8 @@ public static class ExpressionParser
                         return this.Fail(open, "This '[' is not closed.");
                     }
 
-                    var close = this.Take();
-                    target = new SubscriptSyntax(target.Offset, close.End - target.Offset, target, index);
+                    this.Take();
+                    target = new SubscriptSyntax(start, this.LastEnd - start, target, index);
                 }
                 else
                 {
@@ -607,6 +611,9 @@ public static class ExpressionParser
             return operand();
         }
 
+        /// <summary>Where the last lexeme taken ends: a node ends there, closing parenthesis included.</summary>
+        private int LastEnd => this.lexemes[this.next - 1].End;
+
         private Lexeme Take()
         {
             var taken = this.Current;
@@ -646,7 +653,6 @@ public static class ExpressionParser
             _ => null,
         };
 
-        private static int End(ExpressionSyntax syntax) => syntax.Offset + syntax.Length;
     }
 }
 
