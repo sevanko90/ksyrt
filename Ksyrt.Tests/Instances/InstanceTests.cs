@@ -112,4 +112,27 @@ public class InstanceTests
         Assert.Equal(5, tree.Root["after"].AsInteger());
         Assert.Equal(2, tree.Root["size_of_it"].AsInteger());
     }
+
+    [Fact]
+    public void AnInstanceTheSeqNeeds_FindsTheStreamWhereThatAttributeStarts()
+    {
+        const string Spec = """
+            meta: {id: t}
+            seq:
+              - {id: a, type: u1}
+              - {id: items, type: u1, repeat: expr, repeat-expr: count}
+            instances:
+              count: {pos: _io.pos + 2, type: u1}
+              tail: {pos: _io.pos + 1, type: u1}
+              through: {value: count + 0}
+            """;
+        using var tree = OpenedSpec.Over(Spec, 9, 5, 6, 2, 7);
+
+        // `count` is asked for by `items`, which starts at 1, so it is at 1 + 2; `tail` is asked for by
+        // nothing in the sequence, which ends at 3, so it is at 3 + 1.
+        Assert.Equal(2, tree.Root["count"].AsInteger());
+        Assert.Equal(2, tree.Root["through"].AsInteger());
+        Assert.Equal([5, 6], tree.Root["items"].Children.Select(child => child.AsInteger()).ToArray());
+        Assert.Equal(7, tree.Root["tail"].AsInteger());
+    }
 }

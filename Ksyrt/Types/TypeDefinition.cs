@@ -35,6 +35,7 @@ internal sealed class TypeDefinition : IExpressionUserType
     private bool parentTypeKnown;
     private EndianPlan? endian;
     private long staticBitSize = Unknown;
+    private int[]? firstReaders;
 
     private const long Unknown = long.MinValue;
     private const long NotStatic = long.MinValue + 1;
@@ -380,6 +381,54 @@ internal sealed class TypeDefinition : IExpressionUserType
         {
             inProgress.Remove(this);
         }
+    }
+
+    /// <summary>
+    /// The first <c>seq</c> attribute that needs the instance at <paramref name="instanceIndex"/>,
+    /// directly in one of its expressions or through other instances those read; -1 when no attribute
+    /// does. It decides where the stream is for <c>_io.pos</c> in an instance's expressions: Kaitai's
+    /// parsers read an instance when first asked, and a <c>seq</c> that asks for it
+    /// (<c>repeat-expr: count</c> where <c>count</c> is an instance) asks while it is being read, at
+    /// that attribute; an instance nothing in the sequence needs is read after the sequence, at its end.
+    /// A function of the spec alone, so it does not depend on the order things are read in.
+    /// </summary>
+    public int FirstSeqReaderOf(int instanceIndex)
+    {
+        var known = Volatile.Read(ref this.firstReaders);
+        if (known is null)
+        {
+            known = new int[this.instances.Length];
+            Array.Fill(known, -1);
+            for (var k = 0; k < this.seq.Length; k++)
+            {
+                var seen = new HashSet<int>();
+                var pending = new Stack<AttributePlan>();
+                pending.Push(this.seq[k].GetPlan());
+                while (pending.Count > 0)
+                {
+                    foreach (var expression in pending.Pop().AllExpressions())
+                    {
+                        foreach (var slot in expression.NamesRead())
+                        {
+                            if (Slots.KindOf(slot) == Slots.Instance && Slots.IndexOf(slot) < this.instances.Length && seen.Add(slot))
+                            {
+                                var reached = Slots.IndexOf(slot);
+                                if (known[reached] < 0)
+                                {
+                                    known[reached] = k;
+                                }
+
+                                pending.Push(this.instances[reached].GetPlan());
+                            }
+                        }
+                    }
+                }
+            }
+
+            Volatile.Write(ref this.firstReaders, known);
+        }
+
+        return instanceIndex < known.Length ? known[instanceIndex] : -1;
     }
 
     /// <summary>The same type's name, for messages.</summary>

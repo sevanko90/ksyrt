@@ -80,6 +80,18 @@ public sealed class KsExpression
         return this.root.Evaluate(runtime);
     }
 
+    /// <summary>
+    /// The slot of every bare name the expression reads, in the scope it was compiled in: what a
+    /// resolver uses to find which attributes depend on which. Names read through another object
+    /// (<c>obj.member</c>) count for <c>obj</c> only.
+    /// </summary>
+    public IReadOnlyList<int> NamesRead()
+    {
+        var found = new List<int>();
+        this.root.CollectNames(found);
+        return found;
+    }
+
     /// <summary>The expression's text and type, for debugging.</summary>
     public override string ToString() => $"{this.Text} : {this.ResultType}";
 }

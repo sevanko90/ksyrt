@@ -215,6 +215,20 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         return Placement.Placed(start, start, -1, null);
     }
 
+    /// <summary>Where the <c>seq</c> attribute at <paramref name="index"/> starts, as a placement whose start is that place; not placed when the attributes before it could not be.</summary>
+    public Placement StartOfSeqAttribute(int index)
+    {
+        if (index == 0)
+        {
+            return Placement.Placed(this.StartBits, this.StartBits, -1, null);
+        }
+
+        var previous = this.PlaceSeq(index - 1);
+        return previous.State == PlacementState.Placed || previous.State == PlacementState.Absent
+            ? Placement.Placed(previous.EndBits, previous.EndBits, -1, null)
+            : previous;
+    }
+
     /// <summary>Places the whole <c>seq</c>: where the object ends, which an object that is not sized finds only by placing every attribute.</summary>
     public Placement PlaceAll()
         => this.Definition.Seq.Count == 0 ? Placement.Placed(this.StartBits, this.StartBits, -1, null) : this.PlaceSeq(this.Definition.Seq.Count - 1);
@@ -239,7 +253,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         try
         {
             var plan = instance.GetPlan();
-            var context = new EvaluationContext(this, this.StartBits) { CursorIsSequenceEnd = true };
+            var context = new EvaluationContext(this, this.StartBits) { SequenceCursor = this.CursorOf(instance) };
             Placement placed;
             if (plan.Problem is not null)
             {
@@ -533,6 +547,13 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         _ => KsEvaluation.Failed(placement.Error?.Message ?? "The attribute could not be placed."),
     };
 
+    /// <summary>Where the stream is for <c>_io.pos</c> in an instance's expressions; see <see cref="EvaluationContext.SequenceCursor"/>.</summary>
+    private int CursorOf(AttributeDefinition instance)
+    {
+        var first = this.Definition.FirstSeqReaderOf(instance.Index);
+        return first < 0 ? EvaluationContext.AfterSequence : first;
+    }
+
     private MemberMemo MemoAt(int index)
     {
         var memo = Volatile.Read(ref this.memos[index]);
@@ -658,7 +679,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
         try
         {
-            var context = new EvaluationContext(this, this.StartBits) { CursorIsSequenceEnd = true };
+            var context = new EvaluationContext(this, this.StartBits) { SequenceCursor = this.CursorOf(attribute) };
             if (plan.If is not null)
             {
                 var stopped = ElementReader.CheckCondition(plan.If, context, this.StartBits, out var holds);

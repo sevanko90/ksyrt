@@ -33,14 +33,20 @@ internal sealed class EvaluationContext(KsObject self, long cursorBits) : IExpre
     public long CursorBits { get; set; } = cursorBits;
 
     /// <summary>
-    /// Whether the stream is, for <c>_io.pos</c> and <c>_io.eof</c>, at the end of the object's
-    /// <c>seq</c>: where an instance's expressions find it, since Kaitai's compiled parsers read
-    /// instances after the sequence. (Where a parser happens to evaluate one while the sequence is
-    /// still being read, it sees an earlier position; a lazy read has no such order, so this is the
-    /// one definition.) Worked out only when asked for, so an instance that never mentions
-    /// <c>_io</c> does not wait for the sequence.
+    /// For an instance's expressions, where the stream is for <c>_io.pos</c> and <c>_io.eof</c>:
+    /// <see cref="NotInSequence"/> when the cursor is <see cref="CursorBits"/>, <see cref="AfterSequence"/>
+    /// for the end of the object's <c>seq</c> (where Kaitai's parsers find an instance nothing in the
+    /// sequence needs), or the number of the <c>seq</c> attribute whose start it is (where they find
+    /// an instance that attribute asks for while it is read). Worked out only when asked for, so an
+    /// instance that never mentions <c>_io</c> does not wait for the sequence.
     /// </summary>
-    public bool CursorIsSequenceEnd { get; init; }
+    public int SequenceCursor { get; init; } = NotInSequence;
+
+    /// <summary>The cursor is <see cref="CursorBits"/>.</summary>
+    public const int NotInSequence = -2;
+
+    /// <summary>The cursor is at the end of the <c>seq</c>.</summary>
+    public const int AfterSequence = -1;
 
     /// <summary>The element number, for <c>_index</c>; -1 outside a repeat.</summary>
     public long Index { get; set; } = -1;
@@ -80,18 +86,18 @@ internal sealed class EvaluationContext(KsObject self, long cursorBits) : IExpre
         if (slot == Slots.Io)
         {
             var cursor = this.CursorBits;
-            if (this.CursorIsSequenceEnd)
+            if (this.SequenceCursor != NotInSequence)
             {
-                var end = this.Self.PlaceAll();
-                switch (end.State)
+                var reached = this.SequenceCursor == AfterSequence ? this.Self.PlaceAll() : this.Self.StartOfSeqAttribute(this.SequenceCursor);
+                switch (reached.State)
                 {
                     case PlacementState.Placed:
-                        cursor = end.EndBits;
+                        cursor = this.SequenceCursor == AfterSequence ? reached.EndBits : reached.StartBits;
                         break;
                     case PlacementState.Incomplete:
                         return KsEvaluation.Incomplete;
-                    case PlacementState.Failed:
-                        return KsEvaluation.Failed(end.Error?.Message ?? "The sequence could not be placed.");
+                    default:
+                        return KsEvaluation.Failed(reached.Error?.Message ?? "The sequence could not be placed.");
                 }
             }
 

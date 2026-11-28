@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Ksyrt.Input;
@@ -21,6 +22,11 @@ internal abstract class BoundNode(KsType type, int offset, int length)
     public int Length { get; } = length;
 
     public abstract KsEvaluation Evaluate(IExpressionRuntime runtime);
+
+    /// <summary>Adds the slot of every bare name this node reads, in whatever scope the expression was checked in.</summary>
+    public virtual void CollectNames(List<int> into)
+    {
+    }
 
     protected KsEvaluation Fail(string message) => KsEvaluation.Failed(new ExpressionFailure(message, this.Offset, this.Length));
 
@@ -78,6 +84,11 @@ internal sealed class ConstantNode(KsType type, int offset, int length, KsValue 
 /// <summary>A bare name, read by its slot; <see cref="SizeSlot"/> is its <c>_sizeof</c>'s.</summary>
 internal sealed class NameNode(KsType type, int offset, int length, string name, int slot, int sizeSlot) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        into.Add(slot);
+    }
+
     public int SizeSlot { get; } = sizeSlot;
 
     public override KsEvaluation Evaluate(IExpressionRuntime runtime) => this.Checked(runtime.ReadName(slot), name);
@@ -86,6 +97,11 @@ internal sealed class NameNode(KsType type, int offset, int length, string name,
 /// <summary><c>target.member</c> of a user-type object, read by its slot.</summary>
 internal sealed class MemberNode(KsType type, int offset, int length, BoundNode target, string name, int slot, int sizeSlot) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        this.Target.CollectNames(into);
+    }
+
     public BoundNode Target { get; } = target;
 
     public int SizeSlot { get; } = sizeSlot;
@@ -109,6 +125,14 @@ internal sealed class MemberNode(KsType type, int offset, int length, BoundNode 
 
 internal sealed class ArrayLiteralNode(KsType type, int offset, int length, BoundNode[] elements) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        foreach (var element in elements)
+        {
+            element.CollectNames(into);
+        }
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var values = new KsValue[elements.Length];
@@ -129,6 +153,14 @@ internal sealed class ArrayLiteralNode(KsType type, int offset, int length, Boun
 
 internal sealed class InterpolatedNode(int offset, int length, BoundNode[] parts) : BoundNode(KsType.String, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        foreach (var part in parts)
+        {
+            part.CollectNames(into);
+        }
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var built = new DefaultInterpolatedStringHandler(0, parts.Length, CultureInfo.InvariantCulture);
@@ -174,6 +206,11 @@ internal enum UnaryKind
 
 internal sealed class UnaryNode(KsType type, int offset, int length, UnaryKind kind, BoundNode operand) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        operand.CollectNames(into);
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var read = operand.Evaluate(runtime);
@@ -197,6 +234,12 @@ internal sealed class UnaryNode(KsType type, int offset, int length, UnaryKind k
 /// <summary>Arithmetic, shifts and bitwise operators over two integers, or arithmetic over two floats.</summary>
 internal sealed class ArithmeticNode(KsType type, int offset, int length, BinaryOperator op, BoundNode left, BoundNode right) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        left.CollectNames(into);
+        right.CollectNames(into);
+    }
+
     private readonly bool onFloats = type.Kind == KsTypeKind.Float;
 
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
@@ -264,6 +307,12 @@ internal sealed class ArithmeticNode(KsType type, int offset, int length, Binary
 /// <summary><c>+</c> joining two strings, two byte arrays or two arrays: the result is new.</summary>
 internal sealed class ConcatenationNode(KsType type, int offset, int length, BoundNode left, BoundNode right) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        left.CollectNames(into);
+        right.CollectNames(into);
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var a = left.Evaluate(runtime);
@@ -348,6 +397,12 @@ internal enum ComparisonDomain
 
 internal sealed class ComparisonNode(int offset, int length, BinaryOperator op, ComparisonDomain domain, BoundNode left, BoundNode right) : BoundNode(KsType.Boolean, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        left.CollectNames(into);
+        right.CollectNames(into);
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var a = left.Evaluate(runtime);
@@ -402,6 +457,12 @@ internal sealed class ComparisonNode(int offset, int length, BinaryOperator op, 
 /// <summary><c>and</c> and <c>or</c>, which evaluate their right operand only when it decides the result.</summary>
 internal sealed class LogicalNode(int offset, int length, bool isAnd, BoundNode left, BoundNode right) : BoundNode(KsType.Boolean, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        left.CollectNames(into);
+        right.CollectNames(into);
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var a = left.Evaluate(runtime);
@@ -416,6 +477,13 @@ internal sealed class LogicalNode(int offset, int length, bool isAnd, BoundNode 
 
 internal sealed class ConditionalNode(KsType type, int offset, int length, BoundNode condition, BoundNode whenTrue, BoundNode whenFalse) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        condition.CollectNames(into);
+        whenTrue.CollectNames(into);
+        whenFalse.CollectNames(into);
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var decided = condition.Evaluate(runtime);
@@ -431,6 +499,12 @@ internal sealed class ConditionalNode(KsType type, int offset, int length, Bound
 /// <summary><c>target[index]</c> of a byte array (a byte, as an integer) or an array.</summary>
 internal sealed class SubscriptNode(KsType type, int offset, int length, BoundNode target, BoundNode index) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        target.CollectNames(into);
+        index.CollectNames(into);
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var owner = target.Evaluate(runtime);
@@ -498,6 +572,13 @@ internal enum BuiltInMethod
 
 internal sealed class MethodNode(KsType type, int offset, int length, BuiltInMethod method, BoundNode target, BoundNode? first = null, BoundNode? second = null, KsEncoding? encoding = null) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        target.CollectNames(into);
+        first?.CollectNames(into);
+        second?.CollectNames(into);
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var read = target.Evaluate(runtime);
@@ -705,6 +786,11 @@ internal enum CastKind
 
 internal sealed class CastNode(KsType type, int offset, int length, CastKind kind, BoundNode operand) : BoundNode(type, offset, length)
 {
+    public override void CollectNames(List<int> into)
+    {
+        operand.CollectNames(into);
+    }
+
     public override KsEvaluation Evaluate(IExpressionRuntime runtime)
     {
         var read = operand.Evaluate(runtime);

@@ -112,7 +112,11 @@ index_sizes
 index_to_param_eos
 index_to_param_expr
 index_to_param_until
+instance_in_repeat_expr
+instance_in_repeat_until
+instance_in_sized
 instance_io_user
+instance_io_user_earlier
 instance_std
 instance_std_array
 instance_user_array

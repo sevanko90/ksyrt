@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
 
@@ -57,6 +58,54 @@ internal sealed class AttributePlan
     /// placing a million of them does not make a million contexts.
     /// </summary>
     public bool NeedsContext { get; init; }
+
+    /// <summary>Every expression the attribute evaluates, for working out what it depends on.</summary>
+    public IEnumerable<KsExpression> AllExpressions()
+    {
+        foreach (var expression in new[] { this.If, this.RepeatCount, this.RepeatUntil, this.Position, this.Stream, this.ValueExpression, this.Element?.SizeExpression, this.Element?.ParentExpression })
+        {
+            if (expression is not null)
+            {
+                yield return expression;
+            }
+        }
+
+        if (this.Element?.Switch is { } switched)
+        {
+            yield return switched.On;
+            foreach (var key in switched.Keys)
+            {
+                yield return key;
+            }
+
+            foreach (var shape in switched.Shapes)
+            {
+                foreach (var argument in shape.Arguments)
+                {
+                    yield return argument;
+                }
+            }
+        }
+
+        if (this.Element?.Shape is { } single)
+        {
+            foreach (var argument in single.Arguments)
+            {
+                yield return argument;
+            }
+        }
+
+        if (this.Valid is { } valid)
+        {
+            foreach (var check in valid.Checks)
+            {
+                if (check.Holds is not null)
+                {
+                    yield return check.Holds;
+                }
+            }
+        }
+    }
 
     /// <summary>The type of one element, after the enum is applied.</summary>
     public KsType ElementType { get; init; } = KsType.Any;
