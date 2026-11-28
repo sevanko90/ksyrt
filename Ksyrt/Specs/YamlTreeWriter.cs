@@ -6,7 +6,8 @@ namespace Ksyrt.Specs;
 
 /// <summary>
 /// Writes <see cref="SpecNode"/>s as YAML through YamlDotNet's emitter, in the layout <c>.ksy</c>
-/// files use: two-space indents, sequences indented under their key, no line wrapping. Keys
+/// files use: two-space indents, sequences indented under their key, no line wrapping, and
+/// <c>\n</c> line ends on every platform, so the same spec writes the same bytes everywhere. Keys
 /// stay in order and scalars keep their style; where a style cannot hold the text (a plain
 /// scalar containing <c>: </c>, built in code), the emitter quotes it, which changes nothing a
 /// plain scalar of that text could have meant. Comments are not part of the tree and are not
@@ -19,7 +20,8 @@ internal static class YamlTreeWriter
         var settings = EmitterSettings.Default
             .WithBestIndent(2)
             .WithBestWidth(int.MaxValue)
-            .WithIndentedSequences();
+            .WithIndentedSequences()
+            .WithNewLine("\n");
         var emitter = new Emitter(output, settings);
         emitter.Emit(new StreamStart());
         emitter.Emit(new DocumentStart());
