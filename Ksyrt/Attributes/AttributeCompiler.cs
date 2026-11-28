@@ -171,6 +171,14 @@ internal static class AttributeCompiler
 
             if (attribute.IsValueInstance)
             {
+                foreach (var key in new[] { "size", "size-eos", "type", "pos", "io", "contents", "terminator" })
+                {
+                    if (this.map.Find(key) is not null)
+                    {
+                        this.Fail($"A value instance is computed, not read: it cannot have '{key}'.");
+                    }
+                }
+
                 var compiled = attribute.GetValueCompilation();
                 this.problem ??= compiled.Problem is { } message ? KsError.Spec(message) : null;
                 return new AttributePlan
@@ -255,6 +263,11 @@ internal static class AttributeCompiler
             staticCount = -1;
             if (this.map.Find("repeat") is not { } node)
             {
+                if (this.map.Find("repeat-expr") is not null || this.map.Find("repeat-until") is not null)
+                {
+                    this.Fail("'repeat-expr' and 'repeat-until' need 'repeat' to say which kind of repeat it is.");
+                }
+
                 return RepeatKind.None;
             }
 
@@ -311,9 +324,16 @@ internal static class AttributeCompiler
         private ElementPlan? BuildElement(KsType elementType, AttributeScope scope, out EnumDefinition? enumDefinition)
         {
             enumDefinition = FindEnum(attribute);
-            if (this.map.FindScalar("enum") is { } enumKey && enumDefinition is null)
+            if (this.map.FindScalar("enum") is { } enumKey)
             {
-                this.Fail($"The enum '{enumKey.Text}' is not defined here (imports are not supported yet).");
+                if (enumDefinition is null)
+                {
+                    this.Fail($"The enum '{enumKey.Text}' is not defined here (imports are not supported yet).");
+                }
+                else if (elementType.Kind != KsTypeKind.Enum)
+                {
+                    this.Fail($"An enum applies to a whole number, and '{attribute.Name}' is not one.");
+                }
             }
 
             Shape? shape = null;
@@ -332,6 +352,11 @@ internal static class AttributeCompiler
                 default:
                     this.Fail("'type' must be a type name or a switch-on with cases.");
                     break;
+            }
+
+            if (shape is { Kind: ShapeKind.Integer or ShapeKind.Float, Endian: Endian.Inherit, Width: > 1 } && this.owner.Endianness.Spec is null)
+            {
+                this.Fail($"'{shape.Text}' has no byte order: give 'meta/endian', or write '{shape.Text}le' or '{shape.Text}be'.");
             }
 
             // size, size-eos
@@ -535,6 +560,12 @@ internal static class AttributeCompiler
         private SwitchPlan? BuildSwitch(SpecMap switchMap, AttributeScope scope)
         {
             var on = this.Expression("switch-on", switchMap.Find("switch-on"), scope, kind: null);
+            if (switchMap.Find("switch-on") is null)
+            {
+                this.Fail("A switch needs a 'switch-on'.");
+                return null;
+            }
+
             if (switchMap.Find("cases") is not SpecMap cases)
             {
                 this.Fail("A switch needs 'cases'.");

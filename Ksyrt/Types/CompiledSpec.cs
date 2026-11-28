@@ -4,6 +4,7 @@ using System.Threading;
 using Ksyrt.Attributes;
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
+using Ksyrt.Streams;
 using Ksyrt.Specs;
 
 namespace Ksyrt.Types;
@@ -65,6 +66,11 @@ internal sealed class CompiledSpec
         var found = new List<(AttributeDefinition, KsError)>();
         foreach (var type in this.AllTypes())
         {
+            if (type.Source.Meta?.Encoding is { } encoding && KsEncoding.Find(encoding) is null && type.Seq.Count + type.Instances.Count > 0)
+            {
+                found.Add(((type.Seq.Count > 0 ? type.Seq[0] : type.Instances[0]), KsError.Spec($"The encoding '{encoding}' of 'meta/encoding' is not known.")));
+            }
+
             foreach (var attribute in type.Seq)
             {
                 Check(attribute, found);
@@ -145,6 +151,11 @@ internal sealed class CompiledSpec
         if (plan.Unsupported is not null)
         {
             found.Add((attribute, plan.Unsupported));
+        }
+
+        if (plan.Element?.EncodingProblem is { } encodingProblem)
+        {
+            found.Add((attribute, KsError.Spec(encodingProblem)));
         }
     }
 
