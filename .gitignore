@@ -424,3 +424,11 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# macOS and JetBrains Rider
+.DS_Store
+.idea/
+*.sln.DotSettings.user
+
+# BenchmarkDotNet
+BenchmarkDotNet.Artifacts/

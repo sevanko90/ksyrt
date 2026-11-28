@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Ksyrt</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- A library hosts load into trimmed and AOT-compiled apps: nothing in it may depend on
+         reflection the trimmer cannot see. The analyzers enforce it at build time. -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <IsPackable>true</IsPackable>
+    <PackageId>Ksyrt</PackageId>
+    <Authors>Marc Evans</Authors>
+    <Description>A Kaitai Struct runtime: reads binary formats described by .ksy files by interpreting them, lazily, over inputs of many gigabytes, with no code generation.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>kaitai;ksy;binary;parser;file-format</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" />
+    <InternalsVisibleTo Include="Ksyrt.Tests" />
+  </ItemGroup>
+
+</Project>
