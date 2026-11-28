@@ -21,6 +21,27 @@ public sealed class CountingInput : IBinaryInput
     /// <summary>The total number of bytes read, counting a byte read twice twice.</summary>
     public long BytesRead => this.reads.Sum(read => read.Length);
 
+    /// <summary>How many different bytes were read: a byte read twice counts once.</summary>
+    public long DistinctBytesRead
+    {
+        get
+        {
+            long total = 0;
+            long reachedEnd = long.MinValue;
+            foreach (var (offset, length) in this.reads.OrderBy(read => read.Offset).ThenByDescending(read => read.Length))
+            {
+                var start = Math.Max(offset, reachedEnd);
+                if (offset + length > start)
+                {
+                    total += offset + length - start;
+                    reachedEnd = offset + length;
+                }
+            }
+
+            return total;
+        }
+    }
+
     /// <summary>Whether any byte of [<paramref name="offset"/>, <paramref name="offset"/> + <paramref name="length"/>) was read.</summary>
     public bool Touched(long offset, long length) => this.reads.Any(read => read.Offset < offset + length && offset < read.Offset + read.Length);
 

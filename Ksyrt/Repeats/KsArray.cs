@@ -39,6 +39,10 @@ internal enum ArrayStatus : byte
 /// </summary>
 internal sealed class KsArray : IExpressionArray, IChildCache
 {
+    /// <summary>The walk this thread is in the middle of, so an expression the walk evaluates can ask about the elements it has already placed.</summary>
+    [ThreadStatic]
+    private static InProgress? walking;
+
     private readonly KsObject owner;
     private readonly AttributePlan plan;
     private readonly ElementPlan element;
@@ -363,6 +367,19 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     /// </summary>
     private ArrayStatus Advance(long wanted, out Walk snapshot)
     {
+        var running = walking;
+        if (running is not null && ReferenceEquals(running.Array, this))
+        {
+            // Asked from inside this array's own walk, by an expression of one of its elements
+            // (a repeat-until comparing with an earlier element): the elements placed so far are
+            // the same ones any walk places, so they can be answered; the current one and the
+            // ones after it depend on the answer being asked for.
+            snapshot = wanted < running.Reached
+                ? new Walk(running.Starts, running.Reached, WalkEnd.Open, null)
+                : new Walk(running.Starts, running.Reached, WalkEnd.Failed, KsError.Expression("An element of an array cannot depend on itself or on a later element."));
+            return ArrayStatus.Done;
+        }
+
         var current = Volatile.Read(ref this.walk) ?? new Walk([this.startBits, 0], 0, WalkEnd.Open, null);
         snapshot = current;
         if (current.End != WalkEnd.Open || current.Count > wanted)
@@ -370,6 +387,29 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             return ArrayStatus.Done;
         }
 
+        if (!KsObject.Enter())
+        {
+            snapshot = new Walk(current.Starts, current.Count, WalkEnd.Failed, KsObject.Limit());
+            return ArrayStatus.Done;
+        }
+
+        var progress = new InProgress(this, current.Starts, current.Count);
+        var outer = walking;
+        walking = progress;
+        try
+        {
+            return this.WalkForward(wanted, current, progress, out snapshot);
+        }
+        finally
+        {
+            walking = outer;
+            KsObject.Leave();
+        }
+    }
+
+    private ArrayStatus WalkForward(long wanted, Walk current, InProgress progress, out Walk snapshot)
+    {
+        snapshot = current;
         var starts = current.Starts;
         var reached = current.Count;
         var end = WalkEnd.Open;
@@ -494,6 +534,8 @@ internal sealed class KsArray : IExpressionArray, IChildCache
 
             starts[reached + 1] = placement.EndBits;
             reached++;
+            progress.Starts = starts;
+            progress.Reached = reached;
             if (finished)
             {
                 end = WalkEnd.Complete;
@@ -521,6 +563,16 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 return reached;
             }
         }
+    }
+
+    /// <summary>A walk under way on this thread: how far it has placed, for a nested question about its own array.</summary>
+    private sealed class InProgress(KsArray array, long[] starts, long reached)
+    {
+        public KsArray Array { get; } = array;
+
+        public long[] Starts { get; set; } = starts;
+
+        public long Reached { get; set; } = reached;
     }
 
     private sealed class CountMemo(long number, KsError? error)
