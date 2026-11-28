@@ -202,6 +202,16 @@ internal static class KsIntegers
         }
 
         var n = (int)count.Bits;
+        if (!left.IsUnsignedLarge)
+        {
+            var fast = left.Bits << n;
+            if (fast >> n == left.Bits)
+            {
+                shifted = KsValue.FromInt64(fast);
+                return true;
+            }
+        }
+
         shifted = FromMagnitude(Magnitude(left) << n, IsNegative(left));
         return true;
     }
