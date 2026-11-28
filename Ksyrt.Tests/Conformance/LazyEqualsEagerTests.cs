@@ -26,7 +26,8 @@ public class LazyEqualsEagerTests
 
         using var inOrder = spec.Open(new MemoryInput(bytes));
         var expected = new Dictionary<string, string>(StringComparer.Ordinal);
-        Collect(inOrder.Root, expected);
+        var visited = 0;
+        Collect(inOrder.Root, expected, ref visited);
 
         using var shuffled = spec.Open(new MemoryInput(bytes));
         var paths = expected.Keys.ToList();
@@ -42,9 +43,11 @@ public class LazyEqualsEagerTests
 
     private static Span<string> CollectionsMarshalAsSpan(List<string> list) => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);
 
-    private static void Collect(KsNode node, Dictionary<string, string> into)
+    private static void Collect(KsNode node, Dictionary<string, string> into, ref int visited, int depth = 0)
     {
-        if (into.Count >= NodeLimit)
+        // A type that holds itself through an instance is endless, and a value instance can hand
+        // out an object that is also somewhere else: count visits, not distinct paths.
+        if (visited++ >= NodeLimit || depth > 40)
         {
             return;
         }
@@ -54,7 +57,7 @@ public class LazyEqualsEagerTests
         {
             foreach (var child in node.Children)
             {
-                Collect(child, into);
+                Collect(child, into, ref visited, depth + 1);
             }
         }
     }
