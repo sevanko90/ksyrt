@@ -120,12 +120,12 @@ The features:
 |---|---|
 | `Types` | user types resolved, parameters, and the static size analysis |
 | `Attributes` | a `seq` attribute: `type`, `size`/`size-eos`, `if`, `contents`, `valid`, `switch-on`, enums |
-| `Repeats` | `repeat: expr / until / eos`, element lookup, the checkpoint table |
+| `Repeats` | `repeat: expr / until / eos`, how each repeat's elements are found, element lookup, the checkpoint table and its look-back state |
 | `Instances` | value instances and positioned instances |
 | `Processing` | `process:`, the built-in processors, custom processors, the decoded-size cap |
 | `Imports` | `meta/imports` and `IKsyImportResolver` |
 | `OpaqueTypes` | types read by host code, registered by name |
-| `Budgets` | the budget, query results (ready, failed, incomplete, pending) and `Settle` |
+| `Budgets` | the budget, query results (ready, failed, incomplete, pending), `Settle`, `StructureWalk`, `Locate` and index snapshots |
 | `Tree` | the public tree a host walks, and node identity |
 | `Dump` | the JSON writer in `ksdump`'s shape |
 
@@ -221,18 +221,45 @@ condition run a million times is a million walks of a small tree.
 
 ### Repeats
 
-Arrays are the large-file case - a million ZIP entries, every cluster of a film:
+Arrays are the large-file case - a million ZIP entries, every cluster of a film. The spec says,
+before anything is read, how each repeat's elements are found, and Ksyrt works that out once per
+repeat when a spec is opened. Cheapest first:
 
-- **Elements of a fixed size**: element `i` is at `start + i × size`. Arithmetic, constant time,
+- **Arithmetic**: elements of a fixed size. Element `i` is at `start + i × size`; constant time,
   nothing stored.
-- **Elements of variable size**: found by walking from the start. The walk records a
-  **checkpoint** every 1,024 elements (element number → offset, in a growable `long[]`), so
-  reaching element `i` later costs a seek to the nearest checkpoint and at most 1,023 steps. Ten
-  million elements cost about ten thousand longs.
+- **A table**: the format records where elements are (ZIP's central directory, ISO's sectors,
+  MP4's sample tables), and the spec reaches them through `pos:` instances. Constant time, no walk.
+- **A size-only walk**: variable-size elements whose size is known without parsing them (a
+  length field, `size:`). Found by walking from the start reading only those sizes - close to the
+  input's read speed.
+- **A full-parse walk**: elements whose end is found only by parsing them (a terminator, a type
+  with no size). The walk parses every element; CPU-bound, but still one forward pass. A host can
+  say so up front ("this format is read from the start").
+
+A walk records a **checkpoint** every 1,024 elements (element number → offset, in a growable
+`long[]`), so reaching element `i` later costs a seek to the nearest checkpoint and at most 1,023
+steps. Ten million elements cost about ten thousand longs.
+
+**Look-back state.** An element whose value depends on earlier elements' values (delta encoding:
+`value: _parent.samples[_index - 1].value + delta`) cannot be decoded from its offset alone. The
+type checker finds these references statically:
+
+- **A constant look-back** (`_index - k`): each checkpoint also stores the `k` values the
+  dependency reads, so a jump restarts from the nearest checkpoint with its state.
+- **An arbitrary look-back** (`items[some_expression]`): unbounded, so that array is only read
+  forwards from the nearest checkpoint, and opening an element can cost more.
+
+Counts:
+
 - **`repeat-expr`**: the count is the expression's value, known up front, even when the elements
   are not.
 - **`repeat-until` and `repeat: eos`**: the count is unknown until the walk reaches the end. The
   array reports "at least `n` so far" and whether its walk is complete.
+
+Formats are defined forwards and bytes almost never say where the thing they belong to started,
+so nothing is ever found by walking **backwards**. A later extension, only if a format needs it,
+is **resync**: scan forward from a byte offset for a valid element start (a magic number and
+`valid` checks, as MP3 frame sync does), marked as a heuristic with a Ksyrt `-` key.
 
 ### Budgets
 
@@ -244,8 +271,50 @@ Some answers are free (a fixed-size field's value) and some are a scan (the coun
 - **`Settle(node, stopping)`** does the pending work with no budget, synchronously, honouring the
   `CancellationToken`. It is for a background thread, and publishes through the memos, so a
   later budgeted query finds it done.
-- A walk over a repeat publishes its checkpoints as it goes, so a long scan becomes visible a part
-  at a time.
+
+### Walks and indexes: Ksyrt produces them, the host runs them
+
+A walk's checkpoints are an index of the input, and an index has two halves that belong to
+different owners:
+
+- **What is recorded** - where element `n` starts, and its look-back state - needs the spec
+  evaluated, so only Ksyrt can produce it. The checkpoints live in Ksyrt's graph, because that is
+  what an element lookup reads.
+- **Running the scan** - a background thread, cancellation, joining before the input is released,
+  waiting for a growing input, progress, keeping the result across reopenings - is the host's.
+  Ksyrt has no threads, and a host such as Argonaut already has all of it.
+
+So Ksyrt offers a walk that can be resumed, with no thread of its own:
+
+```csharp
+public sealed class StructureWalk          // tree.Walk: every walked repeat, in input order
+{
+    /// One bounded slice, on whatever thread calls it. Progressed: call again. Complete: every
+    /// repeat is walked. Incomplete: the input has not arrived that far yet - the host waits
+    /// for it to grow (that is its decision, and it may block) and calls again.
+    WalkStatus Advance(long byteBudget, CancellationToken stopping);
+
+    long ReachedOffset { get; }            // how far the checkpoints cover, for progress
+}
+```
+
+A host drives it in a loop on a background thread. Argonaut wraps it in one of its own background
+indexes; a host with no such machinery runs the same loop in a `Task`. A host that never drives it
+still works: an element past the walk comes back pending, and budgeted queries make slow progress
+on their own. Checkpoints are published as the walk goes, without locks, so a long walk becomes
+usable a part at a time.
+
+**Which node holds a byte.** A viewer asks "the caret is at byte `X`: what is there?".
+`tree.Locate(offset, budget)` answers top-down - the root attribute containing `X` (a few header
+reads), then the element of a repeat containing it (arithmetic, a table, or the checkpoints),
+then down into that element - and returns the path from the root, or pending when `X` is past
+where the walk has reached.
+
+**Keeping an index.** `tree.DetachIndex()` returns the finished checkpoints as an immutable
+snapshot, and `spec.Open(input, options, kept)` accepts one back, so a host that reopens the same
+spec over the same bytes does not walk again. Ksyrt checks that the snapshot was made by the same
+spec; whether the bytes are the same is the host's to know (Argonaut keys it by origin and checks
+the origin's version). A snapshot is plain data: nothing to dispose.
 
 ### Processed data and hooks
 
@@ -338,6 +407,8 @@ them:
 | `ISpillStore` | host | host - it is not `IDisposable` through Ksyrt's API; Ksyrt only borrows it |
 | the tree, from `spec.Open(input, options)` | host | host - the tree is `IDisposable` |
 | each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when its decoded node is evicted, or the tree is disposed |
+| `tree.Walk` (`StructureWalk`) | Ksyrt, with the tree | nobody - it holds nothing of its own; the host stops driving it before disposing the tree |
+| an index snapshot | Ksyrt, from `tree.DetachIndex()` | nobody - immutable data the host keeps as long as it likes |
 
 The host must keep the input and the store alive until it has disposed the tree.
 
@@ -448,8 +519,9 @@ Each step ends with its tests passing and the package usable for what it covers.
 4. **The lazy core.** Objects and memos, `seq`, sub-streams, `if`, all three repeats, `switch-on`,
    enums, `contents` and `valid`, parameters, value and positioned instances, `_io`, `_parent`,
    `_root`, `_index`. The conformance runner and its pass list arrive here.
-5. **Large-file guarantees.** Static size analysis, arithmetic arrays, checkpoints, budgets,
-   `Settle` with cancellation, the counting, synthetic and growing input tests.
+5. **Large-file guarantees.** Static size analysis, each repeat's classification, arithmetic
+   arrays, checkpoints with look-back state, budgets, `Settle` with cancellation, `StructureWalk`,
+   `Locate`, index snapshots, and the counting, synthetic and growing input tests.
 6. **Processing, hooks and imports.** Decoding views for `xor` and `rol`/`ror`; zlib into pooled
    chunks with the memory cap, the ratio guard, `ISpillStore` and eviction; `ReadOptions`;
    custom processors, opaque types, the import resolver.
