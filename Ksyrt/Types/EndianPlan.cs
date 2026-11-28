@@ -36,6 +36,12 @@ internal sealed class EndianPlan
     /// <summary>For each case, whether it chooses little-endian.</summary>
     public bool[] Little { get; private set; } = [];
 
+    /// <summary>Whether the switch has a <c>_</c> case, which takes any value no other case does.</summary>
+    public bool HasElse { get; private set; }
+
+    /// <summary>Whether the <c>_</c> case chooses little-endian.</summary>
+    public bool ElseLittle { get; private set; }
+
     /// <summary>Why the switch did not compile; null when it did, or when there is none.</summary>
     public string? Problem { get; private set; }
 
@@ -75,6 +81,13 @@ internal sealed class EndianPlan
         var little = new List<bool>();
         foreach (var @case in spec.Cases)
         {
+            if (@case.Match.Text == "_" && @case.Match.Style == SpecScalarStyle.Plain)
+            {
+                this.ElseLittle = @case.Order == SpecByteOrder.Little;
+                this.HasElse = true;
+                continue;
+            }
+
             var key = KsExpression.Compile(@case.Match.Text, scope);
             if (!key.Succeeded)
             {

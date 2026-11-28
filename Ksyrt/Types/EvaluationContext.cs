@@ -32,6 +32,16 @@ internal sealed class EvaluationContext(KsObject self, long cursorBits) : IExpre
     /// <summary>The place in the object's stream the stream is at while the expression is evaluated, in bits from the start of the input.</summary>
     public long CursorBits { get; set; } = cursorBits;
 
+    /// <summary>
+    /// Whether the stream is, for <c>_io.pos</c> and <c>_io.eof</c>, at the end of the object's
+    /// <c>seq</c>: where an instance's expressions find it, since Kaitai's compiled parsers read
+    /// instances after the sequence. (Where a parser happens to evaluate one while the sequence is
+    /// still being read, it sees an earlier position; a lazy read has no such order, so this is the
+    /// one definition.) Worked out only when asked for, so an instance that never mentions
+    /// <c>_io</c> does not wait for the sequence.
+    /// </summary>
+    public bool CursorIsSequenceEnd { get; init; }
+
     /// <summary>The element number, for <c>_index</c>; -1 outside a repeat.</summary>
     public long Index { get; set; } = -1;
 
@@ -69,7 +79,23 @@ internal sealed class EvaluationContext(KsObject self, long cursorBits) : IExpre
 
         if (slot == Slots.Io)
         {
-            return KsEvaluation.Done(KsValue.FromStream(new KsStreamValue(this.Self.StreamAt(this.Self.Io, this.CursorBits))));
+            var cursor = this.CursorBits;
+            if (this.CursorIsSequenceEnd)
+            {
+                var end = this.Self.PlaceAll();
+                switch (end.State)
+                {
+                    case PlacementState.Placed:
+                        cursor = end.EndBits;
+                        break;
+                    case PlacementState.Incomplete:
+                        return KsEvaluation.Incomplete;
+                    case PlacementState.Failed:
+                        return KsEvaluation.Failed(end.Error?.Message ?? "The sequence could not be placed.");
+                }
+            }
+
+            return KsEvaluation.Done(KsValue.FromStream(new KsStreamValue(this.Self.StreamAt(this.Self.Io, cursor))));
         }
 
         return this.Self.ReadSlot(slot);

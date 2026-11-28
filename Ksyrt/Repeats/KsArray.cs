@@ -214,6 +214,15 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             {
                 return ArrayStatus.Incomplete;
             }
+            else if (snapshot.End == WalkEnd.Failed && index == snapshot.Count)
+            {
+                // The walk got as far as this element's start and could not place it.
+                error = snapshot.Error;
+                placement = snapshot.FailedInside
+                    ? Placement.FailedWithin(snapshot.Starts[index], snapshot.Error!)
+                    : Placement.Failed(snapshot.Starts[index], snapshot.Error!);
+                return ArrayStatus.Failed;
+            }
             else
             {
                 error = snapshot.Error;
@@ -250,7 +259,15 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             case ArrayStatus.Incomplete:
                 return ValueState.Incomplete;
             case ArrayStatus.Failed:
-                return ValueState.Failed;
+                if (!ElementReader.IsPartiallyReadable(this.element, placement))
+                {
+                    return ValueState.Failed;
+                }
+
+                // An object whose end cannot be found is still an object: its first attributes read.
+                placement = Placement.Placed(placement.StartBits, placement.StartBits, -1, this.element.Shape);
+                error = null;
+                break;
             case ArrayStatus.PastEnd:
                 error = KsError.Expression($"The index {index} is past the end of the array.");
                 return ValueState.Failed;
@@ -290,11 +307,11 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             case ExpressionStatus.Incomplete or ExpressionStatus.Pending:
                 return null;
             default:
-                made = new CountMemo(0, KsError.Expression(evaluation.Failure?.Message ?? "The 'repeat-expr' could not be evaluated."));
+                made = new CountMemo(0, KsObject.ErrorOf(evaluation, "The 'repeat-expr' could not be evaluated."));
                 break;
         }
 
-        return Interlocked.CompareExchange(ref this.count, made, null) ?? made;
+        return KsObject.IsTransient(made.Error) ? made : Interlocked.CompareExchange(ref this.count, made, null) ?? made;
     }
 
     private Placement PlaceArithmetic()
@@ -358,6 +375,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         var end = WalkEnd.Open;
         KsError? failure = null;
         var stoppedForBytes = false;
+        var failedInside = false;
 
         long total = long.MaxValue;
         if (this.plan.Repeat == RepeatKind.Count)
@@ -419,6 +437,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             {
                 end = WalkEnd.Failed;
                 failure = placement.Error;
+                failedInside = placement.FailedInside;
                 break;
             }
 
@@ -447,6 +466,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 }
 
                 context.Current = value;
+                context.CursorBits = placement.EndBits;
                 var condition = context.Evaluate(this.plan.RepeatUntil!);
                 context.Current = null;
                 if (condition.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending)
@@ -458,7 +478,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 if (!condition.IsDone)
                 {
                     end = WalkEnd.Failed;
-                    failure = KsError.Expression(condition.Failure?.Message ?? "The 'repeat-until' could not be evaluated.");
+                    failure = KsObject.ErrorOf(condition, "The 'repeat-until' could not be evaluated.");
                     break;
                 }
 
@@ -480,7 +500,8 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             }
         }
 
-        snapshot = this.Publish(new Walk(starts, reached, end, failure));
+        var reachedWalk = new Walk(starts, reached, end, failure, failedInside);
+        snapshot = end == WalkEnd.Failed && KsObject.IsTransient(failure) ? reachedWalk : this.Publish(reachedWalk);
         return stoppedForBytes && snapshot.End == WalkEnd.Open ? ArrayStatus.Incomplete : ArrayStatus.Done;
     }
 
@@ -514,8 +535,10 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     /// up to <see cref="Count"/> (the start of the element after the last reached). Slots past that
     /// may hold the same values another walk wrote, which is harmless: every walk computes the same.
     /// </summary>
-    private sealed class Walk(long[] starts, long count, WalkEnd end, KsError? error)
+    private sealed class Walk(long[] starts, long count, WalkEnd end, KsError? error, bool failedInside = false)
     {
+        public bool FailedInside { get; } = failedInside;
+
         public long[] Starts { get; } = starts;
 
         public long Count { get; } = count;

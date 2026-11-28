@@ -26,13 +26,13 @@ internal static class Slots
     public const int InstanceSize = 5;
 
     /// <summary><c>_io</c>.</summary>
-    public static readonly int Io = Make(Special, 0);
+    public const int Io = Expressions.KsUniversalMembers.Io;
 
     /// <summary><c>_root</c>.</summary>
-    public static readonly int Root = Make(Special, 1);
+    public const int Root = Expressions.KsUniversalMembers.Root;
 
     /// <summary><c>_parent</c>.</summary>
-    public static readonly int Parent = Make(Special, 2);
+    public const int Parent = Expressions.KsUniversalMembers.Parent;
 
     /// <summary><c>_index</c>, in an attribute with a repeat.</summary>
     public static readonly int Index = Make(Special, 3);

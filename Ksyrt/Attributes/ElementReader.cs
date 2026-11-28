@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Linq;
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
 using Ksyrt.Input;
@@ -18,10 +19,24 @@ namespace Ksyrt.Attributes;
 /// </summary>
 internal static class ElementReader
 {
+    /// <summary>One-byte terminators, so comparing against one is a span over a shared array.</summary>
+    private static readonly byte[][] SingleBytes = Enumerable.Range(0, 256).Select(value => new[] { (byte)value }).ToArray();
+
     private static readonly Shape RawBytes = new() { Kind = ShapeKind.Bytes, Type = KsType.Bytes, Text = "bytes" };
 
     /// <summary>The first bit at or after <paramref name="bits"/> that starts a byte.</summary>
     public static long AlignUp(long bits) => (bits + 7) & ~7L;
+
+    /// <summary>
+    /// Whether an element that failed to place can still be read as the object it is: it is a user
+    /// type read from where it starts (not sized, so not a window that is not there), and it failed
+    /// somewhere inside, not because the attributes before it did. What the way Kaitai's own web IDE
+    /// shows a partial parse needs: the attributes of the object that did read.
+    /// </summary>
+    public static bool IsPartiallyReadable(ElementPlan element, Placement failed)
+        => failed.State == PlacementState.Failed
+           && failed.FailedInside
+           && element is { Switch: null, Shape.Kind: ShapeKind.User, SizeMode: SizeMode.None, Terminator: < 0 };
 
     /// <summary>
     /// Evaluates an <c>if</c>: null when it came out, with <paramref name="holds"/> its answer;
@@ -39,7 +54,7 @@ internal static class ElementReader
             case ExpressionStatus.Incomplete or ExpressionStatus.Pending:
                 return Placement.NotArrived;
             default:
-                return Placement.Failed(atBits, KsError.Expression(evaluation.Failure?.Message ?? "The 'if' could not be evaluated."));
+                return Placement.Failed(atBits, KsObject.ErrorOf(evaluation, "The 'if' could not be evaluated."));
         }
     }
 
@@ -153,7 +168,7 @@ internal static class ElementReader
             case ShapeKind.Float:
                 return ReadFloat(owner, shape, io, placement, out value, out error);
             case ShapeKind.Bits:
-                return ReadBits(owner, shape, io, placement, out value, out error);
+                return ReadBits(owner, shape, io, placement, plan.Enum is null, out value, out error);
             case ShapeKind.User:
                 var child = GetChild(owner, element, shape, io, placement, context, children, index, out var stopped);
                 if (child is null)
@@ -209,7 +224,7 @@ internal static class ElementReader
     private static Placement StopFor(KsEvaluation evaluation, long atBits, string fallback)
         => evaluation.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending
             ? Placement.NotArrived
-            : Placement.Failed(atBits, KsError.Expression(evaluation.Failure?.Message ?? fallback));
+            : Placement.Failed(atBits, KsObject.ErrorOf(evaluation, fallback));
 
     /// <summary>Null when the bytes are there; otherwise the placement to give: not arrived, or the end of stream.</summary>
     private static Placement? Require(KsStream io, long byteOffset, long count, long atBits)
@@ -248,6 +263,12 @@ internal static class ElementReader
                 return PlaceToEnd(shape, io, startBits);
         }
 
+        return PlaceTerminated(element, shape, io, startBits);
+    }
+
+    /// <summary>Places bytes that run to a terminator (or a <c>strz</c>'s zero) with no size to say where.</summary>
+    private static Placement PlaceTerminated(ElementPlan element, Shape shape, KsStream io, long startBits)
+    {
         var aligned = AlignUp(startBits);
         var stream = io;
         stream.Seek((aligned >> 3) - io.Start);
@@ -332,6 +353,12 @@ internal static class ElementReader
                 return PlaceToEnd(shape, io, startBits);
         }
 
+        if (element.Terminator >= 0)
+        {
+            // Bytes up to a terminator, parsed as the type in a stream of their own.
+            return PlaceTerminated(element, shape, io, startBits);
+        }
+
         var provisional = Placement.Placed(startBits, startBits, -1, shape);
         var child = GetChild(owner, element, shape, io, provisional, context, children, index, out var stop);
         if (child is null)
@@ -343,7 +370,7 @@ internal static class ElementReader
         return end.State switch
         {
             PlacementState.Incomplete => Placement.NotArrived,
-            PlacementState.Failed => Placement.Failed(startBits, end.Error!),
+            PlacementState.Failed => Placement.FailedWithin(startBits, end.Error!),
             _ => Placement.Placed(startBits, end.EndBits, -1, shape),
         };
     }
@@ -395,13 +422,14 @@ internal static class ElementReader
 
         var elementIndex = children.Attribute.GetPlan().Repeat == RepeatKind.None ? -1 : index;
         KsObject made;
-        if (element.SizeMode == SizeMode.None)
+        if (element.SizeMode == SizeMode.None && element.Terminator < 0)
         {
             made = new KsObject(user, owner.Tree, parent, io, placement.StartBits, arguments, owner, children.Attribute, elementIndex);
         }
         else
         {
-            var window = io.Window(new ByteRange(placement.StartBits >> 3, (placement.EndBits - placement.StartBits) >> 3));
+            var length = ValueLengthOf(element, shape, io.Input, placement);
+            var window = io.Window(new ByteRange(placement.StartBits >> 3, length));
             made = new KsObject(user, owner.Tree, parent, window, placement.StartBits, arguments, owner, children.Attribute, elementIndex);
         }
 
@@ -494,13 +522,13 @@ internal static class ElementReader
         return Finish(status, ref value, ref error, io, placement);
     }
 
-    private static ValueState ReadBits(KsObject owner, Shape shape, KsStream io, Placement placement, out KsValue value, out KsError? error)
+    private static ValueState ReadBits(KsObject owner, Shape shape, KsStream io, Placement placement, bool allowBoolean, out KsValue value, out KsError? error)
     {
         value = default;
         error = null;
         var stream = owner.StreamAt(io, placement.StartBits, shape.BitsLittleEndian);
         var status = shape.BitsLittleEndian ? stream.ReadBitsIntLe(shape.Bits, out var bits) : stream.ReadBitsIntBe(shape.Bits, out bits);
-        value = shape.Type.Kind == KsTypeKind.Boolean ? KsValue.FromBoolean(bits != 0) : KsValue.FromUInt64(bits);
+        value = allowBoolean && shape.Type.Kind == KsTypeKind.Boolean ? KsValue.FromBoolean(bits != 0) : KsValue.FromUInt64(bits);
         return Finish(status, ref value, ref error, io, placement);
     }
 
@@ -526,15 +554,7 @@ internal static class ElementReader
         error = null;
         var input = io.Input;
         var offset = placement.StartByte;
-        var length = placement.ValueLength;
-        if (element.SizeMode != SizeMode.None || element.Contents is not null)
-        {
-            var terminator = element.Terminator >= 0 ? element.Terminator : shape.Kind == ShapeKind.Strz ? 0 : -1;
-            if (element.PadRight >= 0 || terminator >= 0)
-            {
-                length = Trim(input, offset, length, element.PadRight, terminator, element.IncludeTerminator);
-            }
-        }
+        var length = ValueLengthOf(element, shape, input, placement);
 
         var range = new ByteRange(offset, length);
         if (shape.Kind is ShapeKind.Bytes)
@@ -560,38 +580,76 @@ internal static class ElementReader
     }
 
     /// <summary>
-    /// What Kaitai's <c>bytes_strip_right</c> and then <c>bytes_terminate</c> leave of
-    /// <paramref name="length"/> bytes at <paramref name="offset"/>: the length of the prefix that remains.
+    /// The length of the value of a sized element after <c>pad-right</c> and <c>terminator</c> have
+    /// trimmed it: what Kaitai's <c>bytes_strip_right</c> and then <c>bytes_terminate</c> leave of
+    /// the bytes, as the length of the prefix that remains. With <c>include</c> and a pad equal to
+    /// the terminator, the padding is not stripped first: it would strip the terminator the value is
+    /// to include.
     /// </summary>
-    private static long Trim(IBinaryInput input, long offset, long length, int padRight, int terminator, bool include)
+    internal static long ValueLengthOf(ElementPlan element, Shape shape, IBinaryInput input, Placement placement)
     {
-        if (padRight >= 0)
+        var length = placement.ValueLength;
+        if (element.SizeMode == SizeMode.None && element.Contents is null)
         {
-            Span<byte> chunk = stackalloc byte[256];
-            while (length > 0)
+            return length;
+        }
+
+        ReadOnlySpan<byte> terminator = default;
+        if (element.Terminator >= 0)
+        {
+            terminator = SingleBytes[element.Terminator];
+        }
+        else if (shape.Kind == ShapeKind.Strz)
+        {
+            terminator = element.Encoding is { } encoding ? encoding.Terminator : SingleBytes[0];
+        }
+
+        if (element.PadRight < 0 && terminator.IsEmpty)
+        {
+            return length;
+        }
+
+        var offset = placement.StartByte;
+        if (element.PadRight >= 0 && !(element.IncludeTerminator && terminator.Length == 1 && terminator[0] == element.PadRight))
+        {
+            length = StripRight(input, offset, length, (byte)element.PadRight);
+        }
+
+        return terminator.IsEmpty ? length : Terminate(input, offset, length, terminator, element.IncludeTerminator);
+    }
+
+    private static long StripRight(IBinaryInput input, long offset, long length, byte pad)
+    {
+        Span<byte> chunk = stackalloc byte[256];
+        while (length > 0)
+        {
+            var take = (int)Math.Min(length, chunk.Length);
+            if (input.CopyTo(offset + length - take, chunk[..take]) < take)
             {
-                var take = (int)Math.Min(length, chunk.Length);
-                var got = input.CopyTo(offset + length - take, chunk[..take]);
-                if (got < take)
-                {
-                    break;
-                }
+                break;
+            }
 
-                var keep = take;
-                while (keep > 0 && chunk[keep - 1] == padRight)
-                {
-                    keep--;
-                }
+            var keep = take;
+            while (keep > 0 && chunk[keep - 1] == pad)
+            {
+                keep--;
+            }
 
-                length -= take - keep;
-                if (keep > 0)
-                {
-                    break;
-                }
+            length -= take - keep;
+            if (keep > 0)
+            {
+                break;
             }
         }
 
-        if (terminator >= 0)
+        return length;
+    }
+
+    /// <summary>Where the first whole unit of <paramref name="terminator"/> bytes equal to it starts, counted in units from the start, and the prefix up to there (with it when included).</summary>
+    private static long Terminate(IBinaryInput input, long offset, long length, ReadOnlySpan<byte> terminator, bool include)
+    {
+        var unit = terminator.Length;
+        if (unit == 1)
         {
             long scanned = 0;
             while (scanned < length)
@@ -602,13 +660,24 @@ internal static class ElementReader
                     break;
                 }
 
-                var found = span.IndexOf((byte)terminator);
+                var found = span.IndexOf(terminator[0]);
                 if (found >= 0)
                 {
                     return scanned + found + (include ? 1 : 0);
                 }
 
                 scanned += span.Length;
+            }
+
+            return length;
+        }
+
+        Span<byte> candidate = stackalloc byte[KsStream.MaxTerminatorLength];
+        for (long at = 0; at + unit <= length; at += unit)
+        {
+            if (input.CopyTo(offset + at, candidate[..unit]) == unit && candidate[..unit].SequenceEqual(terminator))
+            {
+                return at + (include ? unit : 0);
             }
         }
 
@@ -658,7 +727,7 @@ internal static class ElementReader
                 var evaluation = context.Evaluate(check.Holds!);
                 if (!evaluation.IsDone)
                 {
-                    error = KsError.Expression(evaluation.Failure?.Message ?? "A 'valid' check could not be evaluated.");
+                    error = KsObject.ErrorOf(evaluation, "A 'valid' check could not be evaluated.");
                     return false;
                 }
 

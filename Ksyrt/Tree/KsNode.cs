@@ -574,7 +574,7 @@ public readonly struct KsNode : IEquatable<KsNode>
         if (plan.Repeat != RepeatKind.None && !member.IsInstance)
         {
             // An array is ready as soon as it starts somewhere: finding where it ends is a walk.
-            this.ExamineArrayStart(owner, member, plan, out status, out error);
+            ExamineArrayStart(owner, member, out status, out error);
             return;
         }
 
@@ -599,43 +599,17 @@ public readonly struct KsNode : IEquatable<KsNode>
         }
     }
 
-    private void ExamineArrayStart(KsObject owner, AttributeDefinition member, AttributePlan plan, out KsNodeStatus status, out KsError? error)
+    private static void ExamineArrayStart(KsObject owner, AttributeDefinition member, out KsNodeStatus status, out KsError? error)
     {
-        status = KsNodeStatus.Ready;
-        error = null;
-        var start = owner.StartBits;
-        if (member.Index > 0)
+        var start = owner.StartOfSeq(member.Index);
+        error = start.Error;
+        status = start.State switch
         {
-            var previous = owner.PlaceSeq(member.Index - 1);
-            switch (previous.State)
-            {
-                case PlacementState.Incomplete:
-                    status = KsNodeStatus.Incomplete;
-                    return;
-                case PlacementState.Failed:
-                    status = KsNodeStatus.Failed;
-                    error = KsError.Blocked(member.Name, previous.Error!);
-                    return;
-            }
-
-            start = previous.EndBits;
-        }
-
-        if (plan.If is null)
-        {
-            return;
-        }
-
-        var stopped = ElementReader.CheckCondition(plan.If, new EvaluationContext(owner, start), start, out var holds);
-        if (stopped is not null)
-        {
-            status = stopped.State == PlacementState.Incomplete ? KsNodeStatus.Incomplete : KsNodeStatus.Failed;
-            error = stopped.Error;
-        }
-        else if (!holds)
-        {
-            status = KsNodeStatus.Absent;
-        }
+            PlacementState.Incomplete => KsNodeStatus.Incomplete,
+            PlacementState.Failed => KsNodeStatus.Failed,
+            PlacementState.Absent => KsNodeStatus.Absent,
+            _ => KsNodeStatus.Ready,
+        };
     }
 
     private static bool NeedsValueCheck(AttributePlan plan, Placement placement)

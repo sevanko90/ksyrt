@@ -30,8 +30,9 @@ internal sealed class Placement
     /// <summary>What placing it gave. Only <see cref="PlacementState.Incomplete"/> is not final.</summary>
     public static readonly Placement NotArrived = new(PlacementState.Incomplete, 0, 0, -1, null, null);
 
-    private Placement(PlacementState state, long startBits, long endBits, long valueLength, Shape? shape, KsError? error)
+    private Placement(PlacementState state, long startBits, long endBits, long valueLength, Shape? shape, KsError? error, bool failedInside = false)
     {
+        this.FailedInside = failedInside;
         this.State = state;
         this.StartBits = startBits;
         this.EndBits = endBits;
@@ -61,6 +62,12 @@ internal sealed class Placement
     /// <summary>What it is read as: the case a switch chose, or the attribute's single shape.</summary>
     public Shape? Shape { get; }
 
+    /// <summary>
+    /// For a failed user-type element: whether it failed in its own attributes, so the object exists
+    /// from <see cref="StartBits"/> and what it could read is readable, rather than somewhere before it.
+    /// </summary>
+    public bool FailedInside { get; }
+
     /// <summary>Why it failed, for <see cref="PlacementState.Failed"/>.</summary>
     public KsError? Error { get; }
 
@@ -79,6 +86,9 @@ internal sealed class Placement
 
     /// <summary>It cannot be placed.</summary>
     public static Placement Failed(long atBits, KsError error) => new(PlacementState.Failed, atBits, atBits, -1, null, error);
+
+    /// <summary>A user-type element starting at <paramref name="atBits"/> whose own attributes could not be placed to its end.</summary>
+    public static Placement FailedWithin(long atBits, KsError error) => new(PlacementState.Failed, atBits, atBits, -1, null, error, failedInside: true);
 }
 
 /// <summary>How reading one value came out.</summary>

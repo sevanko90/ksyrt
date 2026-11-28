@@ -91,8 +91,9 @@ internal static class AttributeCompiler
                 break;
         }
 
-        if (type.Kind == KsTypeKind.Integer && FindEnum(attribute) is { } enumDefinition)
+        if (type.Kind is KsTypeKind.Integer or KsTypeKind.Boolean && FindEnum(attribute) is { } enumDefinition)
         {
+            // A one-bit number with an enum is an integer, not the boolean b1 is without one.
             type = KsType.EnumOf(enumDefinition);
         }
 

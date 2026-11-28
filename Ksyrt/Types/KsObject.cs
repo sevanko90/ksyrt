@@ -157,7 +157,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 else
                 {
                     placed = this.PlaceAttribute(attribute, current, this.io, previous?.EndBits ?? this.StartBits);
-                    if (placed.State == PlacementState.Incomplete)
+                    if (placed.State == PlacementState.Incomplete || IsTransient(placed.Error))
                     {
                         return placed;
                     }
@@ -172,6 +172,47 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         {
             Leave();
         }
+    }
+
+    /// <summary>
+    /// Where the <c>seq</c> attribute at <paramref name="index"/> starts, and whether it is there at
+    /// all: placed with no length for an attribute that has one, absent when its <c>if</c> is false.
+    /// What reading a repeated attribute needs - its elements are found from where it starts - without
+    /// waiting for the walk to its end, which would make a failing last element hide all the others.
+    /// </summary>
+    public Placement StartOfSeq(int index)
+    {
+        var start = this.StartBits;
+        if (index > 0)
+        {
+            var previous = this.PlaceSeq(index - 1);
+            switch (previous.State)
+            {
+                case PlacementState.Incomplete:
+                    return previous;
+                case PlacementState.Failed:
+                    return Placement.Failed(previous.EndBits, KsError.Blocked(this.Definition.Seq[index].Name, previous.Error!));
+            }
+
+            start = previous.EndBits;
+        }
+
+        var plan = this.Definition.Seq[index].GetPlan();
+        if (plan.If is not null)
+        {
+            var stopped = ElementReader.CheckCondition(plan.If, new EvaluationContext(this, start), start, out var holds);
+            if (stopped is not null)
+            {
+                return stopped;
+            }
+
+            if (!holds)
+            {
+                return Placement.Absent(start);
+            }
+        }
+
+        return Placement.Placed(start, start, -1, null);
     }
 
     /// <summary>Places the whole <c>seq</c>: where the object ends, which an object that is not sized finds only by placing every attribute.</summary>
@@ -198,7 +239,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         try
         {
             var plan = instance.GetPlan();
-            var context = new EvaluationContext(this, this.StartBits);
+            var context = new EvaluationContext(this, this.StartBits) { CursorIsSequenceEnd = true };
             Placement placed;
             if (plan.Problem is not null)
             {
@@ -213,7 +254,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                     : Placement.Absent(this.StartBits));
             }
 
-            return placed.State == PlacementState.Incomplete ? placed : memo.PublishPlacement(placed);
+            return placed.State == PlacementState.Incomplete || IsTransient(placed.Error) ? placed : memo.PublishPlacement(placed);
         }
         finally
         {
@@ -248,14 +289,23 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             return this.ReadValueInstance(attribute, plan, out value, out error);
         }
 
-        var placement = attribute.IsInstance ? this.PlaceInstance(attribute) : this.PlaceSeq(attribute.Index);
+        var placement = attribute.IsInstance
+            ? this.PlaceInstance(attribute)
+            : plan.Repeat != RepeatKind.None ? this.StartOfSeq(attribute.Index) : this.PlaceSeq(attribute.Index);
         switch (placement.State)
         {
             case PlacementState.Incomplete:
                 return ValueState.Incomplete;
             case PlacementState.Failed:
-                error = placement.Error;
-                return ValueState.Failed;
+                if (plan.Repeat != RepeatKind.None || !ElementReader.IsPartiallyReadable(plan.Element!, placement))
+                {
+                    error = placement.Error;
+                    return ValueState.Failed;
+                }
+
+                // An object whose end cannot be found is still an object: its first attributes read.
+                placement = Placement.Placed(placement.StartBits, placement.StartBits, -1, plan.Element!.Shape);
+                break;
             case PlacementState.Absent:
                 return ValueState.Absent;
         }
@@ -323,7 +373,10 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
         if (slot == Slots.SelfSize)
         {
-            return SizeEvaluation(this.PlaceAll());
+            var whole = this.PlaceAll();
+            return whole.State == PlacementState.Placed
+                ? KsEvaluation.Done(KsValue.FromInt64(((whole.EndBits + 7) >> 3) - (this.StartBits >> 3)))
+                : SizeEvaluation(whole);
         }
 
         return KsEvaluation.Failed("The name has no value here.");
@@ -390,7 +443,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 return ValueState.Incomplete;
             }
 
-            error = KsError.Expression(on.Failure?.Message ?? "The byte-order switch could not be evaluated.");
+            error = KsObject.ErrorOf(on, "The byte-order switch could not be evaluated.");
             return ValueState.Failed;
         }
 
@@ -405,7 +458,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                     return ValueState.Incomplete;
                 }
 
-                error = KsError.Expression(key.Failure?.Message ?? "A byte-order case could not be evaluated.");
+                error = KsObject.ErrorOf(key, "A byte-order case could not be evaluated.");
                 return ValueState.Failed;
             }
 
@@ -417,10 +470,30 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             }
         }
 
+        if (plan.HasElse)
+        {
+            little = plan.ElseLittle;
+            Volatile.Write(ref this.endianState, little ? 1 : 2);
+            return ValueState.Done;
+        }
+
         Volatile.Write(ref this.endianState, UndecidedEndian);
         error = Undecided("No case of the byte-order switch matched.");
         return ValueState.Failed;
     }
+
+    /// <summary>The failure an evaluation gives when nesting is too deep, one instance so a caller can tell it from a failure of the format by reference.</summary>
+    internal static readonly ExpressionFailure LimitFailure = new("Reading this needs more nested reads than the limit allows.", 0, 0);
+
+    /// <summary>The error a failed evaluation stands for: the nesting limit when it was that, otherwise an expression error.</summary>
+    internal static KsError ErrorOf(KsEvaluation evaluation, string fallback)
+        => ReferenceEquals(evaluation.Failure, LimitFailure) ? Limit() : KsError.Expression(evaluation.Failure?.Message ?? fallback);
+
+    /// <summary>
+    /// Whether <paramref name="error"/> came from the nesting limit, which depends on how deep a read
+    /// happened to be when it was asked for and so is never kept: asked again from shallower it may succeed.
+    /// </summary>
+    internal static bool IsTransient(KsError? error) => error is not null && (error.Kind == KsErrorKind.Limit || error.Cause?.Kind == KsErrorKind.Limit);
 
     /// <summary>Turns a read's outcome into the evaluation an expression gets.</summary>
     internal static KsEvaluation ToEvaluation(ValueState state, KsValue value, KsError? error) => state switch
@@ -428,7 +501,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         ValueState.Done => KsEvaluation.Done(value),
         ValueState.Absent => Absence.Evaluation,
         ValueState.Incomplete => KsEvaluation.Incomplete,
-        _ => KsEvaluation.Failed(error?.Message ?? "The value could not be read."),
+        _ => error?.Kind == KsErrorKind.Limit ? KsEvaluation.Failed(LimitFailure) : KsEvaluation.Failed(error?.Message ?? "The value could not be read."),
     };
 
     /// <summary>Counts one more level of nesting on this thread; false when there is no more room.</summary>
@@ -526,7 +599,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             {
                 return evaluation.Status == ExpressionStatus.Incomplete
                     ? Placement.NotArrived
-                    : Placement.Failed(this.StartBits, KsError.Expression(evaluation.Failure?.Message ?? "The 'io' could not be evaluated."));
+                    : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'io' could not be evaluated."));
             }
 
             if (evaluation.Result.AsStream() is not KsStreamValue streamValue)
@@ -545,7 +618,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             {
                 return evaluation.Status == ExpressionStatus.Incomplete
                     ? Placement.NotArrived
-                    : Placement.Failed(this.StartBits, KsError.Expression(evaluation.Failure?.Message ?? "The 'pos' could not be evaluated."));
+                    : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'pos' could not be evaluated."));
             }
 
             if (!evaluation.Result.TryGetInt64(out var offset) || offset < 0)
@@ -585,7 +658,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
         try
         {
-            var context = new EvaluationContext(this, this.StartBits);
+            var context = new EvaluationContext(this, this.StartBits) { CursorIsSequenceEnd = true };
             if (plan.If is not null)
             {
                 var stopped = ElementReader.CheckCondition(plan.If, context, this.StartBits, out var holds);
@@ -625,8 +698,12 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                         return ValueState.Absent;
                     }
 
-                    error = KsError.Expression(evaluation.Failure?.Message ?? "The value could not be evaluated.");
-                    memo.PublishValue(ValueMemo.Failed(error));
+                    error = ErrorOf(evaluation, "The value could not be evaluated.");
+                    if (!IsTransient(error))
+                    {
+                        memo.PublishValue(ValueMemo.Failed(error));
+                    }
+
                     return ValueState.Failed;
             }
         }

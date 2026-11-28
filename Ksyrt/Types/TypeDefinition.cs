@@ -253,9 +253,11 @@ internal sealed class TypeDefinition : IExpressionUserType
                 continue;
             }
 
+            // Kaitai searches for each later name the way it did for the first - from the type found,
+            // outwards - so a path may name a type that is a sibling of one it passes through.
             for (var i = 1; i < path.Count && found is not null; i++)
             {
-                found = found.FindNested(path[i]);
+                found = found.LookUpType([path[i]]);
             }
 
             return found;
