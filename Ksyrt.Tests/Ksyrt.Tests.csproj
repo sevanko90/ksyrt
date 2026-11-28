@@ -24,8 +24,11 @@
 
   <ItemGroup>
     <!-- Kaitai's own test suite, vendored (see Conformance/README.md), read from the
-         output folder by the corpus tests and, later, the conformance runner. -->
+         output folder by the corpus tests and the conformance runner. -->
     <None Include="Conformance\**\*.ksy" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Conformance\src\*.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Conformance\spec\ks\*.kst" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Conformance\passing.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

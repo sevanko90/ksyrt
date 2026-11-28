@@ -196,6 +196,10 @@ internal sealed class ExpressionChecker(IExpressionScope scope, List<ExpressionD
                 }
 
                 return this.Report(ExpressionProblem.UnknownMember, member.MemberOffset, member.MemberName.Length, $"The type '{target.Type.UserType.Name}' has no member '{member.MemberName}'.");
+            case KsTypeKind.Any when member.MemberName is "_io":
+                return new MemberNode(KsType.Stream, member.Offset, member.Length, target, member.MemberName, KsUniversalMembers.Io, -1);
+            case KsTypeKind.Any when member.MemberName is "_root" or "_parent":
+                return new MemberNode(KsType.Any, member.Offset, member.Length, target, member.MemberName, member.MemberName == "_root" ? KsUniversalMembers.Root : KsUniversalMembers.Parent, -1);
             case KsTypeKind.Any:
                 return this.Report(ExpressionProblem.UnknownMember, member.MemberOffset, member.MemberName.Length, $"The type of this value is not known, so it has no member '{member.MemberName}': cast it first, with '.as<type>'.");
             default:

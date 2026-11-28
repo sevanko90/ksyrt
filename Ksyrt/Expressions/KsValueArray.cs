@@ -53,6 +53,9 @@ public sealed class KsStreamValue : IExpressionStream
         this.stream = stream;
     }
 
+    /// <summary>A copy of the stream this value is over, at the position it was taken: what a positioned instance's <c>io</c> reads from.</summary>
+    internal KsStream Stream => this.stream;
+
     /// <inheritdoc/>
     public KsEvaluation Pos() => KsEvaluation.Done(KsValue.FromInt64(this.stream.Pos));
 
