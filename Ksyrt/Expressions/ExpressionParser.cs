@@ -29,8 +29,9 @@ public static class ExpressionParser
     /// <summary>
     /// Parses <paramref name="text"/> as a reference with optional arguments, the way a
     /// <c>type:</c> (<c>my_type(1, x + 2)</c>, <c>outer::inner</c>, <c>u4le</c>) or a
-    /// <c>process:</c> (<c>xor(key)</c>, <c>zlib</c>) writes one. The arguments are expressions.
-    /// What the name means is the reader's business.
+    /// <c>process:</c> (<c>xor(key)</c>, <c>zlib</c>, a custom <c>my.pkg.custom_fx(7)</c>) writes
+    /// one: names joined by <c>::</c> or <c>.</c>, then the arguments, which are expressions. What
+    /// the names mean is the reader's business; so is which separator a key allows.
     /// </summary>
     /// <param name="text">The reference.</param>
     public static ParsedReference ParseReference(string text)
@@ -87,19 +88,19 @@ public static class ExpressionParser
 
         public (IReadOnlyList<string> Path, IReadOnlyList<ExpressionSyntax>? Arguments)? ParseReference()
         {
-            if (this.Current.Kind != LexemeKind.Name)
+            if (!IsWord(this.Current.Kind))
             {
                 this.Fail(this.Current, $"Expected a name, found {this.Describe(this.Current)}.");
                 return null;
             }
 
             var path = new List<string> { this.Take().Text! };
-            while (this.Current.Kind == LexemeKind.DoubleColon)
+            while (this.Current.Kind is LexemeKind.DoubleColon or LexemeKind.Dot)
             {
                 var separator = this.Take();
-                if (this.Current.Kind != LexemeKind.Name)
+                if (!IsWord(this.Current.Kind))
                 {
-                    this.Fail(separator, "Expected a name after '::'.");
+                    this.Fail(separator, $"Expected a name after '{text.Substring(separator.Offset, separator.Length)}'.");
                     return null;
                 }
 
@@ -641,6 +642,9 @@ public static class ExpressionParser
             LexemeKind.Name => $"the name '{lexeme.Text}'",
             _ => $"'{text.Substring(lexeme.Offset, lexeme.Length)}'",
         };
+
+        /// <summary>A name, or a keyword, which in a reference is only a name: what it names is the reader's to judge.</summary>
+        private static bool IsWord(LexemeKind kind) => kind is LexemeKind.Name or LexemeKind.True or LexemeKind.False or LexemeKind.And or LexemeKind.Or or LexemeKind.Not;
 
         private static BinaryOperator? ComparisonOf(LexemeKind kind) => kind switch
         {

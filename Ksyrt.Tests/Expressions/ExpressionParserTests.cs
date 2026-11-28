@@ -261,6 +261,8 @@ public class ExpressionParserTests
     [InlineData("xor(0xff)", new[] { "xor" }, 1)]
     [InlineData("zlib", new[] { "zlib" }, null)]
     [InlineData("f()", new[] { "f" }, 0)]
+    [InlineData("nested.deeply.custom_fx(7)", new[] { "nested", "deeply", "custom_fx" }, 1)]
+    [InlineData("true", new[] { "true" }, null)]
     public void References_ParseAPathAndArguments(string text, string[] path, int? argumentCount)
     {
         var reference = ExpressionParser.ParseReference(text);

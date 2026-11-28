@@ -51,10 +51,10 @@ public sealed class TestExpressionScope : IExpressionScope, IExpressionRuntime
         return this;
     }
 
-    /// <summary>Adds an enum.</summary>
-    public TestExpressionScope WithEnum(TestEnum definition)
+    /// <summary>Adds an enum, found by its name, or by <paramref name="path"/> (<c>outer::animal</c>) when given.</summary>
+    public TestExpressionScope WithEnum(IExpressionEnum definition, string? path = null)
     {
-        this.enums[definition.Name] = definition;
+        this.enums[path ?? definition.Name] = definition;
         return this;
     }
 
@@ -103,7 +103,8 @@ public sealed class TestExpressionScope : IExpressionScope, IExpressionRuntime
     }
 
     /// <inheritdoc/>
-    public IExpressionEnum? FindEnum(IReadOnlyList<string> path) => this.enums.GetValueOrDefault(path[^1]);
+    public IExpressionEnum? FindEnum(IReadOnlyList<string> path)
+        => this.enums.GetValueOrDefault(string.Join("::", path)) ?? this.enums.GetValueOrDefault(path[^1]);
 
     /// <inheritdoc/>
     public IExpressionUserType? FindType(IReadOnlyList<string> path) => this.types.GetValueOrDefault(path[^1]);
