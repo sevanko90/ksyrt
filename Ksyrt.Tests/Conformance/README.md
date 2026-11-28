@@ -1,0 +1,46 @@
+# Kaitai Struct test-suite specs
+
+The `.ksy` files here are two folders of Kaitai's own test suite, copied unchanged:
+
+- `formats/` - the suite's specs, one per language feature (subfolders included:
+  `for_rel_imports` and `ks_path` are what the import specs import). 339 files.
+- `formats_err/` - its deliberately broken specs, each opening with a comment that gives the
+  compiler's expected error. 156 files.
+
+Source: https://github.com/kaitai-io/kaitai_struct_tests, commit
+`8c9dc3dca19b865ab2be69e26decebd7cb693be1` (2026-11-25). Licence: MIT, reproduced below.
+
+Ksyrt's tests read them from the test assembly's output folder (`Support/ConformanceFormats`).
+Step 2 loads every spec of `formats/` with no diagnostic and writes it back out
+(`Specs/SpecCorpusTests`); of `formats_err/`, the specs whose error is in the file's structure
+(a bad name, an unknown key, a malformed `meta`, broken YAML) give the diagnostic listed in
+`Specs/SpecErrorCorpusTests`, and the rest - errors of types, expressions and values, which later
+steps own - load clean until those steps list them. The conformance runner of later steps reads
+the same files with the suite's inputs and expectations.
+
+Update them by copying both folders from a newer commit and changing the commit above - never
+edit one in place.
+
+## Licence
+
+MIT License
+
+Copyright (c) 2019 Kaitai Project
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

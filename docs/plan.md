@@ -8,8 +8,11 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: step 1 done - the input contract and `Streams` (the stream value type, every primitive,
-byte ranges, encodings), tested against the C# runtime as an oracle. Next: step 2, specs.
+Status: steps 1 and 2 done - the input contract and `Streams` (the stream value type, every
+primitive, byte ranges, encodings), tested against the C# runtime as an oracle; and `Specs`
+(a `.ksy` loaded into positioned keys and its structure, diagnostics, specs built in code, the
+YAML writer), with Kaitai's test-suite specs vendored and every one loading clean. Next: step 3,
+expressions.
 
 ## Why interpret Kaitai
 
@@ -309,10 +312,40 @@ What a host walks, deliberately UI-free:
 
 ### Specs
 
-YAML is read with YamlDotNet's representation model (MIT, trimming-safe because it does not
-deserialize by reflection) into keys that keep their line and column, so every problem points at
-its line. A spec can also be **built in code** - Argonaut uses that to translate C and C#
-structs - and written back out as YAML.
+`KsySpec.Load` takes the file's text (a `string`, a `TextReader`, or a `Stream` of UTF-8 or
+BOM-marked UTF-16/32): a spec is a few kilobytes read once, and YamlDotNet's parser reads
+characters, so a UTF-8 span API would only decode first.
+
+- **The YAML is read from YamlDotNet's parsing events** (MIT), not its deserializer (reflection,
+  which trimming and AOT cannot see) and not its representation model (`YamlStream` keeps keys in
+  a dictionary, so a duplicate key throws rather than being reported, and its tree would only be
+  copied). The events give positions, styles and order directly, and a syntax error part-way
+  keeps everything read before it.
+- **A positioned tree**: `SpecMap` (keys in file order, unique, a lookup scanning a small map and
+  hashing a large one), `SpecList` and `SpecScalar`, each with its 1-based line and column. A
+  scalar keeps its text and its style; `Resolution` says what YAML's core schema makes of it
+  (only a plain scalar is an integer, a boolean or null, so `0x10` and `"0x10"` differ), with
+  Kaitai's integer forms (`0x`, `0o`, `0b`, `_`) and `Int128` so `s8` and `u8` enum values both
+  fit. Keys starting with `-` are ordinary entries, listed by `ExtensionEntries`, never rejected.
+  Aliases resolve to their anchor's node.
+- **The structure, not the meaning**: `SpecType` (the top level, named by `meta/id`, and nested
+  `types` with their parent), its `meta`, `doc`, `doc-ref`, `to-string`, `params`, `seq` in order,
+  `instances` and `enums` in file order. Each attribute, instance and parameter is its positioned
+  map: the features read their own keys from it, and the structure checks only key *names*
+  against Kaitai's JSON schema for `.ksy` (plus `parent`, which the compiler has and the schema
+  lacks), node kinds, identifiers, and that fields and enum numbers are unique. `meta` is read in
+  full (`SpecMeta`): `endian` fixed or switched, the switch's `switch-on` and `cases` kept as
+  positioned scalars for the expressions step; `encoding` is kept as text for the strings feature
+  to check.
+- **Diagnostics** (`SpecDiagnostic`: a `SpecProblem`, a position, a message) are collected, never
+  thrown, and a bad part skips only itself.
+- **Built in code**: `SpecTypeBuilder` (with `SpecMapBuilder` for any map's keys and
+  `SpecEnumBuilder`) produces the same tree a file loads to, minus positions, and goes through the
+  same checks (`KsySpec.FromDocument`), so every feature reads a built spec exactly as a file.
+  Argonaut uses it to translate C and C# structs.
+- **Written back out** (`ToYaml`) through YamlDotNet's emitter in Kaitai's layout, keeping order
+  and styles, `\n` line ends everywhere; comments are not kept. A written spec loads back to the
+  same content (`SameContent`: positions and meaning-neutral quoting ignored).
 
 ## Testing
 
@@ -354,7 +387,13 @@ Each step ends with its tests passing and the package usable for what it covers.
    through `CodePagesEncodingProvider`), and the `KaitaiStream` oracle tests. The integer helpers
    (`Mod`, byte-array comparison) and `pad-right` moved to the steps that use them: expressions
    (3) and attributes (4).
-2. **Specs.** YAML to keys with positions, diagnostics, specs built in code.
+2. **Specs** (done). YAML to keys with positions, the type tree and `meta`, diagnostics, specs
+   built in code, the YAML writer. Kaitai's test-suite specs vendored in
+   `Ksyrt.Tests/Conformance` (MIT; `formats/` and `formats_err/`): all 339 of `formats/` load
+   with no diagnostic and round-trip through the writer; of the 156 deliberately broken specs,
+   the 32 whose error is structural (names, unknown keys, `meta`, YAML) give their listed
+   diagnostic, and the other 124 - errors of types, expressions and values - load clean and wait
+   for the steps that own those checks.
 3. **Expressions.** Parser, type checker, evaluator, with the expression-only conformance cases.
 4. **The lazy core.** Objects and memos, `seq`, sub-streams, `if`, all three repeats, `switch-on`,
    enums, `contents` and `valid`, parameters, value and positioned instances, `_io`, `_parent`,

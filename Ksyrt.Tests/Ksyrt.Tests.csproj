@@ -19,6 +19,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Kaitai's own test suite, vendored (see Conformance/README.md), read from the
+         output folder by the corpus tests and, later, the conformance runner. -->
+    <None Include="Conformance\**\*.ksy" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Ksyrt\Ksyrt.csproj" />
   </ItemGroup>
 
