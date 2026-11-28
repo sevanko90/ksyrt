@@ -33,12 +33,21 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
         "id", "doc", "doc-ref",
     };
 
-    /// <summary>Reads the top-level type from a document's root node (null for an empty file).</summary>
-    public SpecType ReadRoot(SpecNode? document)
+    /// <summary>
+    /// Reads the top-level type from a document's root node (null for an empty file). After a
+    /// syntax error the document is only what was read before it, so what it lacks is not reported
+    /// missing: <paramref name="cutShort"/> says so.
+    /// </summary>
+    public SpecType ReadRoot(SpecNode? document, bool cutShort)
     {
         SpecMap map;
         if (document is null)
         {
+            if (cutShort)
+            {
+                return new SpecType(string.Empty, default, SpecMap.Empty, parent: null);
+            }
+
             this.Report(SpecProblem.MissingKey, new SpecPosition(1, 1), "The file holds no YAML document, so no 'meta' with an 'id'.");
             map = SpecMap.Empty;
         }
@@ -55,11 +64,15 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
         var root = new SpecType(string.Empty, map.Position, map, parent: null);
         this.ReadType(root);
 
-        if (document is SpecMap)
+        if (document is SpecMap && !cutShort)
         {
+            // A 'meta' of the wrong kind has its own diagnostic already.
             if (root.Meta is null)
             {
-                this.Report(SpecProblem.MissingKey, map.Position, "The top level has no 'meta', which must give the format's 'id'.");
+                if (map.Find("meta") is null)
+                {
+                    this.Report(SpecProblem.MissingKey, map.Position, "The top level has no 'meta', which must give the format's 'id'.");
+                }
             }
             else if (root.Meta.Id is null && root.Meta.Map.Find("id") is null)
             {

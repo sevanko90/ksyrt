@@ -112,7 +112,8 @@ public sealed class KsySpec
 
     private static KsySpec Structure(SpecNode? document, List<SpecDiagnostic> diagnostics)
     {
-        var root = new SpecStructureReader(diagnostics).ReadRoot(document);
+        var cutShort = diagnostics.Exists(static diagnostic => diagnostic.Problem == SpecProblem.YamlSyntax);
+        var root = new SpecStructureReader(diagnostics).ReadRoot(document, cutShort);
         return new KsySpec(root.Map, root, [.. diagnostics]);
     }
 }

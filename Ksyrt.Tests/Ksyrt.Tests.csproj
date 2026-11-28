@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Kaitai's own test suite, vendored (see Conformance/formats/README.md), read from the
+    <!-- Kaitai's own test suite, vendored (see Conformance/README.md), read from the
          output folder by the corpus tests and, later, the conformance runner. -->
     <None Include="Conformance\**\*.ksy" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
