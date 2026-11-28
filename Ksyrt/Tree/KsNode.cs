@@ -116,7 +116,7 @@ public readonly struct KsNode : IEquatable<KsNode>
         }
     }
 
-    /// <summary>Where the node lies in the input. An array's end is known once its walk has reached it.</summary>
+    /// <summary>Where the node lies in the input. An array's range has its end only when its elements are of a fixed size: otherwise the end is a walk's answer, found from the last element.</summary>
     public KsRange Range
     {
         get
@@ -639,21 +639,18 @@ public readonly struct KsNode : IEquatable<KsNode>
 
         if (plan.Repeat != RepeatKind.None && !member.IsInstance)
         {
-            var memo = owner.MemoOf(member);
-            if (memo.Placement is { } known)
+            // Where an array starts is one answer whatever has been read; where it ends is a walk's
+            // answer, so it is part of the range only when the spec says it without one.
+            var start = owner.StartOfSeq(member.Index);
+            if (start.State != PlacementState.Placed)
             {
-                return RangeOf(known);
+                return KsRange.None;
             }
 
-            if (member.Index == 0)
-            {
-                return new KsRange(owner.StartBits >> 3, -1, (int)(owner.StartBits & 7), -1);
-            }
-
-            var previous = owner.MemoOf(owner.Definition.Seq[member.Index - 1]).Placement;
-            return previous is { State: PlacementState.Placed or PlacementState.Absent }
-                ? new KsRange(previous.EndBits >> 3, -1, (int)(previous.EndBits & 7), -1)
-                : KsRange.None;
+            var array = owner.GetArray(member, plan, owner.MemoOf(member), owner.Io, start.StartBits);
+            return array.IsArithmetic && array.PlaceAll() is { State: PlacementState.Placed } whole
+                ? RangeOf(whole)
+                : new KsRange(start.StartBits >> 3, -1, (int)(start.StartBits & 7), -1);
         }
 
         var placement = member.IsInstance ? owner.PlaceInstance(member) : owner.PlaceSeq(member.Index);

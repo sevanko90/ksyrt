@@ -643,7 +643,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         value = default;
         error = null;
         var memo = this.MemoOf(attribute);
-        if (memo.Value is { } known)
+        if (memo.InstanceResult is { } known)
         {
             value = known.Result;
             error = known.Error;

@@ -499,7 +499,9 @@ internal static class AttributeCompiler
             var user = this.owner.LookUpType(parsed.Path);
             if (user is null)
             {
-                var imports = this.owner.Compiled.HasImports ? " (imports are not supported yet)" : string.Empty;
+                var imports = this.owner.Compiled.HasImports ? " (imports are not supported yet)"
+                    : this.owner.Compiled.Source.Meta?.KsOpaqueTypes == true ? " (opaque types are not supported yet)"
+                    : string.Empty;
                 this.Fail($"The type '{text}' is not defined here{imports}.");
                 return null;
             }

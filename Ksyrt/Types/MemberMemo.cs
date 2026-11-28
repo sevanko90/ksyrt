@@ -64,7 +64,7 @@ internal sealed class MemberMemo(Attributes.AttributeDefinition attribute) : ICh
     public KsArray? Array => Volatile.Read(ref this.child) as KsArray;
 
     /// <summary>A value instance's result, once evaluated.</summary>
-    public ValueMemo? Value => Volatile.Read(ref this.value);
+    public ValueMemo? InstanceResult => Volatile.Read(ref this.value);
 
     /// <summary>Keeps the placement unless one is kept; returns the one kept.</summary>
     public Placement PublishPlacement(Placement made) => Interlocked.CompareExchange(ref this.placement, made, null) ?? made;

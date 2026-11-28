@@ -73,6 +73,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     /// <summary>The object the attribute belongs to.</summary>
     public KsObject Owner => this.owner;
 
+    /// <summary>Whether element <i>i</i> is found by arithmetic: the elements are all one size the spec fixes.</summary>
+    public bool IsArithmetic => this.isArithmetic;
+
     /// <summary>The elements known so far: how many the walk has reached, and whether that is all of them.</summary>
     public (long Reached, bool IsComplete) Progress
     {
