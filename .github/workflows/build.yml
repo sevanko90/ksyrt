@@ -1,7 +1,7 @@
 name: Build
 
 # The test suite on every pull request to main, and on every push to main, where the package is
-# also packed and kept as a run artifact. Three platforms because they differ underneath a byte
+# also packed, kept as a run artifact and published to GitHub Packages. Three platforms because they differ underneath a byte
 # reader: growth races between an input's length and its settled flag surfaced only on Windows in
 # Argonaut, and hosts map files differently on each.
 #
@@ -55,6 +55,9 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -67,3 +70,11 @@ jobs:
         with:
           name: ksyrt-package
           path: packages/*.nupkg
+      # GitHub Packages, not nuget.org: hosts in development (Argonaut's CI) restore from here,
+      # and nothing reaches the public gallery until a release says so.
+      - name: Publish to GitHub Packages
+        run: >
+          dotnet nuget push "packages/*.nupkg"
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+          --api-key "${{ secrets.GITHUB_TOKEN }}"
+          --skip-duplicate

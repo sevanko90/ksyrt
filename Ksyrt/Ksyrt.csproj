@@ -17,6 +17,10 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageTags>kaitai;ksy;binary;parser;file-format</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- GitHub Packages links a NuGet package to the repository named here, which is what lets a
+         package's Actions access be granted to other repositories (Argonaut's CI). -->
+    <RepositoryUrl>https://github.com/sevanko90/ksyrt</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
   <ItemGroup>
