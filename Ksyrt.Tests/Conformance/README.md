@@ -1,11 +1,15 @@
-# Kaitai Struct test-suite specs
+# Kaitai Struct test suite
 
-The `.ksy` files here are two folders of Kaitai's own test suite, copied unchanged:
+The files here are parts of Kaitai's own test suite, copied unchanged:
 
 - `formats/` - the suite's specs, one per language feature (subfolders included:
   `for_rel_imports` and `ks_path` are what the import specs import). 339 files.
 - `formats_err/` - its deliberately broken specs, each opening with a comment that gives the
   compiler's expected error. 156 files.
+- `src/` - the binary inputs the cases parse. 60 `.bin` files.
+- `spec/ks/` - the language-neutral expectations (`.kst`), one per case: the input, then
+  `asserts` of an `actual` and an `expected` expression, or the `exception` reading it must
+  end in. 320 files.
 
 Source: https://github.com/kaitai-io/kaitai_struct_tests, commit
 `8c9dc3dca19b865ab2be69e26decebd7cb693be1` (2026-11-25). Licence: MIT, reproduced below.
@@ -17,10 +21,14 @@ Step 2 loads every spec of `formats/` with no diagnostic and writes it back out
 `Specs/SpecErrorCorpusTests`, and the rest - errors of types, expressions and values, which later
 steps own - load clean until those steps list them. Step 3 parses every expression and
 `type`/`process` reference in `formats/` (`Expressions/ExpressionCorpusTests`), and lists the
-`formats_err/` specs whose error is a parse error. The conformance runner of later steps reads
-the same files with the suite's inputs and expectations.
+`formats_err/` specs whose error is a parse error. Step 4's conformance runner
+(`ConformanceRunnerTests`) opens each `.kst`'s spec over its input and
+evaluates every assert in the spec's own expression language; `passing.txt` is the committed list
+of cases that pass. A case that passes and is not listed fails the test until it is added (a
+newly passing case is a change to record), and a listed case that fails is a regression, so the
+list only grows. Setting `KSYRT_UPDATE_CONFORMANCE=1` rewrites `passing.txt` from a run.
 
-Update them by copying both folders from a newer commit and changing the commit above - never
+Update them by copying the four folders from a newer commit and changing the commit above - never
 edit one in place.
 
 ## Licence
