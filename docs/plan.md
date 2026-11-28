@@ -526,11 +526,129 @@ Each step ends with its tests passing and the package usable for what it covers.
    chunks with the memory cap, the ratio guard, `ISpillStore` and eviction; `ReadOptions`;
    custom processors, opaque types, the import resolver.
 7. **Complete.** The `ksdump`-shaped JSON writer, the gallery agreement tests, robustness tests,
-   benchmarks, the README's list of what is unsupported and where Ksyrt differs, a first package
-   release.
+   benchmarks, the README's list of what is unsupported and where Ksyrt differs, the README's
+   usage example (below), a first package release.
 
 "Complete" means: every conformance case is either passing or on a written list with a reason,
 the gallery formats agree with the reference compiler, and the laziness tests hold.
+
+### The README's usage example
+
+The README gets a short "Usage" section, written once the tree API exists (step 4 builds it;
+step 7 writes the section against what was built, so the names below are provisional). One small
+format, read two ways: from the start of a file, and from **1 GB in** - a format embedded deep in
+a big file, the way Argonaut applies a spec at the caret. The second read is the point of the
+example: it costs the same handful of bytes as the first, and nothing before it is read.
+
+The format: a one-byte version, a three-byte data size, then that many bytes of data.
+
+```yaml
+meta:
+  id: sized_blob
+  endian: be
+seq:
+  - id: version
+    type: u1
+  - id: data_size
+    type: b24        # 24 bits - Kaitai has no u3; big-endian, matching meta/endian
+  - id: data
+    size: data_size
+```
+
+```csharp
+using Ksyrt.Input;
+using Ksyrt.Specs;
+
+var spec = KsySpec.Load(File.ReadAllText("sized_blob.ksy"));
+using var file = new MappedFile("big.bin");          // the host's own input - see below
+
+// From the start of the file.
+using (var tree = spec.Open(file))
+{
+    long version = tree.Root["version"].AsInteger();
+    long size = tree.Root["data_size"].AsInteger();
+    ByteRange data = tree.Root["data"].AsBytes();     // where the data is - nothing copied
+    Console.WriteLine($"v{version}: {size} bytes at {data.Offset}");
+}
+
+// The same format, 1 GB in. Reads four bytes there, and nothing before them.
+using (var tree = spec.Open(file, at: 1L << 30))
+{
+    long version = tree.Root["version"].AsInteger();
+    long size = tree.Root["data_size"].AsInteger();
+    ByteRange data = tree.Root["data"].AsBytes();     // Offset is from the start of the file
+    Console.WriteLine($"v{version}: {size} bytes at {data.Offset}");
+}
+```
+
+Ksyrt has **no file handling of its own**: it reads only through `IBinaryInput`, and where the
+bytes come from is the host's business. So the example brings its input with it - a whole
+memory-mapped file in about twenty lines, which is the point being made: any random-access bytes
+will do.
+
+```csharp
+using System.IO.MemoryMappedFiles;
+using Ksyrt.Input;
+
+/// A whole file, memory-mapped: one contiguous view, so every span is served whole.
+sealed unsafe class MappedFile : IBinaryInput, IDisposable
+{
+    private readonly MemoryMappedFile mapping;
+    private readonly MemoryMappedViewAccessor view;
+    private readonly byte* start;
+
+    public MappedFile(string path)
+    {
+        // The length is the file's, never the view's capacity: the OS rounds a view up to its
+        // page size, and the padding past the end would read as data.
+        AvailableLength = new FileInfo(path).Length;
+        this.mapping = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+        this.view = this.mapping.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+        this.view.SafeMemoryMappedViewHandle.AcquirePointer(ref this.start);
+    }
+
+    public long AvailableLength { get; }
+
+    public ReadOnlySpan<byte> GetContiguousSpan(long offset, int maxLength) =>
+        offset >= AvailableLength
+            ? ReadOnlySpan<byte>.Empty
+            : new ReadOnlySpan<byte>(this.start + offset, (int)Math.Min(maxLength, AvailableLength - offset));
+
+    public int CopyTo(long offset, Span<byte> destination)
+    {
+        var run = GetContiguousSpan(offset, destination.Length);
+        run.CopyTo(destination);
+        return run.Length;
+    }
+
+    public void Dispose()
+    {
+        this.view.SafeMemoryMappedViewHandle.ReleasePointer();
+        this.view.Dispose();
+        this.mapping.Dispose();
+    }
+}
+```
+
+What the example must show, and the README says in a line each:
+
+- **The spec is loaded once and opened against any number of inputs and starts.**
+- **Nothing is read until asked for**: opening reads nothing; reading `version` and `data_size`
+  1 GB in touches the four bytes there; `data` is a range, not a copy.
+- **Ksyrt reads through `IBinaryInput` and nothing else.** The host supplies it - a mapped file
+  as here, an array (`MemoryInput`, which Ksyrt does ship, for bytes already in memory), a piece
+  table, a download still arriving. The host opened it, so the host disposes it, after the trees
+  over it (the Ownership table's first row).
+- **Problems come back on the node** (a file too short for its `data_size` gives an error on
+  `data`, not an exception), with one line showing how to check.
+
+**The example is compiled and run by a test**, so the README cannot drift from the API: the
+example's `MappedFile` lives in the test project (`Ksyrt.Tests/Support`) and the README shows that
+file's text. The test builds a file holding the format at offset 0 and again at 1 GB, as a
+**sparse file** - extended without writing the gap, and on Windows explicitly marked sparse, since
+NTFS otherwise zero-fills the whole gigabyte when the second copy is written. It reads both
+through a counting input wrapped around the mapping and asserts that the read 1 GB in touched only
+the bytes of the format, never the gap.
 
 ## Open questions
 
