@@ -14,7 +14,12 @@ loaded into positioned keys and its structure, diagnostics, specs built in code,
 writer), with Kaitai's test-suite specs vendored and every one loading clean; and `Expressions`
 (the parser, the type checker against a scope interface, the evaluator over `KsValue` against a
 runtime interface), with every expression of the vendored specs parsing and the suite's
-self-contained expected values ported. Next: step 4, the lazy core.
+self-contained expected values ported; and the lazy core (the object graph with write-once memos,
+`seq` placed from sizes alone, sub-streams, `if`, `switch-on`, enums, `contents` and `valid`,
+parameters, value and positioned instances, the three repeats by arithmetic or a forward walk,
+the checker over resolved names, and the public tree: `spec.Open`, `KsNode` structs), with the
+conformance runner passing 278 of the suite's 320 cases - the rest wait on `process:` (23),
+imports (16), opaque types (2), and one debug-mode case. Next: step 5, large-file guarantees.
 
 ## Why interpret Kaitai
 
@@ -130,7 +135,7 @@ The features:
 | `Processing` | `process:`, the built-in processors, custom processors, the decoded-size cap |
 | `Imports` | `meta/imports` and `IKsyImportResolver` |
 | `OpaqueTypes` | types read by host code, registered by name |
-| `Budgets` | the budget, query results (ready, failed, incomplete, pending), `Settle`, `StructureWalk`, `Locate` and index snapshots |
+| `Budgets` | the budget, query results (ready, failed, incomplete, pending), `KsError`, `Settle`, `StructureWalk`, `Locate` and index snapshots |
 | `Tree` | the public tree a host walks, and node identity |
 | `Dump` | the JSON writer in `ksdump`'s shape |
 
@@ -568,9 +573,18 @@ Each step ends with its tests passing and the package usable for what it covers.
    of `formats_err/`, the 13 whose error is a parse error give it at the compiler's offset, and
    the rest parse clean and wait for the checker over resolved names in step 4. BenchmarkDotNet
    runs from the test project; arithmetic, comparison and byte-range comparison allocate nothing.
-4. **The lazy core.** Objects and memos, `seq`, sub-streams, `if`, all three repeats, `switch-on`,
-   enums, `contents` and `valid`, parameters, value and positioned instances, `_io`, `_parent`,
-   `_root`, `_index`. The conformance runner and its pass list arrive here.
+4. **The lazy core** (done). `CompiledSpec` compiles a loaded spec lazily, an attribute on first
+   use (`AttributePlan`); `KsObject` holds write-once memos and places a `seq` from the previous
+   attribute's end, asking only that the bytes are there; `KsArray` finds elements by arithmetic
+   when their size is fixed, otherwise by a forward walk keeping each element's start (eight
+   bytes an element, no objects); `KsTree`/`KsNode` are the public tree (`Open` is an extension in
+   `Ksyrt.Tree`). A node never throws: `process:`, imports, opaque types and a parse instance with
+   no `pos` fail their node naming the feature, and siblings still place. `_io.pos` in an instance
+   is where the first `seq` attribute that needs it starts, else the end of the `seq`, so no
+   answer depends on read order (`LazyEqualsEagerTests`). Reads nest at most 96 deep. The
+   conformance runner and `Conformance/passing.txt` are in, with the suite's inputs and `.kst`
+   expectations vendored. Left for step 5: a walk allocates about 1 KB an element (a `Placement`
+   and an object per element), and `TryGetCount` on an `until`/`eos` array walks unbudgeted.
 5. **Large-file guarantees.** Static size analysis, each repeat's classification, arithmetic
    arrays, checkpoints with look-back state, budgets, `Settle` with cancellation, `StructureWalk`,
    `Locate`, index snapshots, and the counting, synthetic and growing input tests.
@@ -613,6 +627,7 @@ seq:
 ```csharp
 using Ksyrt.Specs;
 using Ksyrt.Storage;
+using Ksyrt.Tree;
 
 var spec = KsySpec.Load(File.ReadAllText("sized_blob.ksy"));
 using var file = new MappedInputSource("big.bin");   // the file, memory-mapped whole
