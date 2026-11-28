@@ -22,6 +22,24 @@ internal interface IChildCache
 }
 
 /// <summary>
+/// A cache that keeps nothing: what a walk places elements with, so that finding where a million
+/// elements end does not keep a million objects. The object of an element is made again, from the
+/// same bytes, when something asks for that element.
+/// </summary>
+/// <param name="attribute">The attribute whose elements the objects are.</param>
+internal sealed class TransientChildren(Attributes.AttributeDefinition attribute) : IChildCache
+{
+    /// <inheritdoc/>
+    public Attributes.AttributeDefinition Attribute { get; } = attribute;
+
+    /// <inheritdoc/>
+    public KsObject? FindChild(long index) => null;
+
+    /// <inheritdoc/>
+    public KsObject AddChild(long index, KsObject child) => child;
+}
+
+/// <summary>
 /// What an object has worked out about one of its attributes or instances: where it lies, the
 /// object or array it holds, a value instance's result. Each is written once, immutable, from a
 /// pure function of the bytes and the spec - so a race between two threads can only do the work

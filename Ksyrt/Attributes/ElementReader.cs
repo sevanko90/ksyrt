@@ -82,12 +82,12 @@ internal static class ElementReader
     /// <param name="context">Where its expressions are evaluated; its <see cref="EvaluationContext.Index"/> is the element's.</param>
     /// <param name="children">Where the user-type object of the element is kept.</param>
     /// <param name="index">The element's number (0 for an attribute that does not repeat).</param>
-    public static Placement Place(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, long startBits, EvaluationContext context, IChildCache children, long index)
+    public static Placement Place(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, long startBits, EvaluationContext? context, IChildCache children, long index)
     {
         var shape = element.Shape;
         if (element.Switch is { } choice)
         {
-            var stopped = ChooseShape(choice, context, startBits, out shape);
+            var stopped = ChooseShape(choice, context!, startBits, out shape);
             if (stopped is not null)
             {
                 return stopped;
@@ -113,16 +113,16 @@ internal static class ElementReader
                 var endBits = startBits + shape.Bits;
                 return Require(io, startBits >> 3, ((endBits + 7) >> 3) - (startBits >> 3), startBits) ?? Placement.Placed(startBits, endBits, -1, shape);
             case ShapeKind.User:
-                return PlaceUser(owner, plan, element, shape, io, startBits, context, children, index);
+                return PlaceUser(owner, plan, element, shape, io, startBits, context!, children, index);
             default:
-                return PlaceBytes(element, shape, io, startBits, context);
+                return PlaceBytes(element, shape, io, startBits, context!);
         }
     }
 
     /// <summary>Reads the value of an element that has been placed, and checks it against the attribute's <c>valid</c>.</summary>
-    public static ValueState ReadValidated(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, Placement placement, EvaluationContext context, IChildCache children, long index, out KsValue value, out KsError? error)
+    public static ValueState ReadValidated(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, Placement placement, EvaluationContext? context, IChildCache children, long index, out KsValue value, out KsError? error)
     {
-        context.Index = index >= 0 && plan.Repeat != RepeatKind.None ? index : -1;
+        context?.Index = index >= 0 && plan.Repeat != RepeatKind.None ? index : -1;
         var state = Read(owner, plan, element, io, placement, context, children, index, out value, out error);
         if (state != ValueState.Done)
         {
@@ -143,14 +143,14 @@ internal static class ElementReader
 
         if (plan.Valid is { } valid)
         {
-            return Validate(plan, valid, value, context, out error) ? ValueState.Done : ValueState.Failed;
+            return Validate(plan, valid, value, context!, out error) ? ValueState.Done : ValueState.Failed;
         }
 
         return ValueState.Done;
     }
 
     /// <summary>Reads the value of an element that has been placed.</summary>
-    public static ValueState Read(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, Placement placement, EvaluationContext context, IChildCache children, long index, out KsValue value, out KsError? error)
+    public static ValueState Read(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, Placement placement, EvaluationContext? context, IChildCache children, long index, out KsValue value, out KsError? error)
     {
         value = default;
         error = null;
@@ -170,7 +170,7 @@ internal static class ElementReader
             case ShapeKind.Bits:
                 return ReadBits(owner, shape, io, placement, plan.Enum is null, out value, out error);
             case ShapeKind.User:
-                var child = GetChild(owner, element, shape, io, placement, context, children, index, out var stopped);
+                var child = GetChild(owner, element, shape, io, placement, context!, children, index, out var stopped);
                 if (child is null)
                 {
                     error = stopped?.Error;
@@ -390,7 +390,7 @@ internal static class ElementReader
         }
 
         var user = shape.User!;
-        var arguments = new KsValue[shape.Arguments.Length];
+        var arguments = shape.Arguments.Length == 0 ? [] : new KsValue[shape.Arguments.Length];
         for (var i = 0; i < arguments.Length; i++)
         {
             var evaluation = context.Evaluate(shape.Arguments[i]);

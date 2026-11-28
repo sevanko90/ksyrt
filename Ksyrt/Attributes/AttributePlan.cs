@@ -51,6 +51,13 @@ internal sealed class AttributePlan
     /// <summary>The <c>valid</c> checks; null when there are none.</summary>
     public ValidationPlan? Valid { get; init; }
 
+    /// <summary>
+    /// Whether placing or reading the attribute evaluates any expression, and so needs an
+    /// <see cref="Types.EvaluationContext"/>. An attribute of plain primitives does not, so
+    /// placing a million of them does not make a million contexts.
+    /// </summary>
+    public bool NeedsContext { get; init; }
+
     /// <summary>The type of one element, after the enum is applied.</summary>
     public KsType ElementType { get; init; } = KsType.Any;
 

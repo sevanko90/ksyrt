@@ -318,7 +318,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             return ValueState.Done;
         }
 
-        var context = new EvaluationContext(this, placement.StartBits);
+        var context = plan.NeedsContext ? new EvaluationContext(this, placement.StartBits) : null;
         return ElementReader.ReadValidated(this, plan, plan.Element!, stream, placement, context, memo, 0, out value, out error);
     }
 
@@ -560,10 +560,10 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             return Placement.Failed(startBits, plan.Problem);
         }
 
-        var context = new EvaluationContext(this, startBits);
+        var context = plan.NeedsContext ? new EvaluationContext(this, startBits) : null;
         if (plan.If is not null)
         {
-            var stopped = ElementReader.CheckCondition(plan.If, context, startBits, out var holds);
+            var stopped = ElementReader.CheckCondition(plan.If, context!, startBits, out var holds);
             if (stopped is not null)
             {
                 return stopped;
@@ -578,7 +578,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         return this.PlaceHere(attribute, plan, memo, stream, startBits, context);
     }
 
-    private Placement PlaceHere(AttributeDefinition attribute, AttributePlan plan, MemberMemo memo, KsStream stream, long startBits, EvaluationContext context)
+    private Placement PlaceHere(AttributeDefinition attribute, AttributePlan plan, MemberMemo memo, KsStream stream, long startBits, EvaluationContext? context)
     {
         if (plan.Repeat == RepeatKind.None)
         {

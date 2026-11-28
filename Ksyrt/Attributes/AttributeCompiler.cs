@@ -188,6 +188,7 @@ internal static class AttributeCompiler
                     If = ifExpression,
                     Repeat = RepeatKind.None,
                     ValueExpression = compiled.Expression,
+                    NeedsContext = true,
                     Enum = FindEnum(attribute),
                     ElementType = memberType,
                     MemberType = memberType,
@@ -207,6 +208,8 @@ internal static class AttributeCompiler
 
             return new AttributePlan
             {
+                NeedsContext = ifExpression is not null || repeat != RepeatKind.None || valid is not null || position is not null
+                    || stream is not null || element is null || UsesExpressions(element),
                 Problem = this.problem,
                 Unsupported = this.unsupported,
                 If = ifExpression,
@@ -222,6 +225,16 @@ internal static class AttributeCompiler
                 ElementType = elementType,
                 MemberType = memberType,
             };
+        }
+
+        private static bool UsesExpressions(ElementPlan element)
+        {
+            if (element.Switch is not null || element.SizeMode == SizeMode.Expression || element.ParentExpression is not null)
+            {
+                return true;
+            }
+
+            return element.Shape is { Arguments.Length: > 0 };
         }
 
         private static long FixedBitsOf(ElementPlan element)

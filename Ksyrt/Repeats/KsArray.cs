@@ -50,6 +50,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     private readonly long startBits;
     private readonly bool isArithmetic;
     private readonly ConcurrentDictionary<long, KsObject> children = new();
+    private readonly TransientChildren walkChildren;
     private CountMemo? count;
     private Walk? walk;
     private Placement? whole;
@@ -63,6 +64,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         this.io = io;
         this.startBits = startBits;
         this.isArithmetic = plan.Repeat == RepeatKind.Count && this.element.FixedBits >= 0;
+        this.walkChildren = new TransientChildren(attribute);
     }
 
     /// <summary>The attribute this is the array of.</summary>
@@ -466,7 +468,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 }
             }
 
-            var placement = ElementReader.Place(this.owner, this.plan, this.element, this.io, start, context, this, reached);
+            var placement = ElementReader.Place(this.owner, this.plan, this.element, this.io, start, context, this.walkChildren, reached);
             if (placement.State == PlacementState.Incomplete)
             {
                 stoppedForBytes = true;
@@ -491,7 +493,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             var finished = false;
             if (this.plan.Repeat == RepeatKind.Until)
             {
-                var read = ElementReader.ReadValidated(this.owner, this.plan, this.element, this.io, placement, context, this, reached, out var value, out var readError);
+                var read = ElementReader.ReadValidated(this.owner, this.plan, this.element, this.io, placement, context, this.walkChildren, reached, out var value, out var readError);
                 if (read == ValueState.Incomplete)
                 {
                     stoppedForBytes = true;
