@@ -63,6 +63,24 @@ published once as an immutable value. Two threads working out the same result ca
 work twice, never disagree, so the read path takes no locks. Anything that would make a result
 depend on read order or on mutable state breaks this, and is not allowed.
 
+## Ownership: whoever opens something disposes it
+
+One level at a time, and nobody releases what was handed to them. `IDisposable` is the signal
+that the holder must dispose, so it appears only on what the holder opened:
+
+- **The input is the host's.** It is handed to Ksyrt, so Ksyrt never releases it - which is why
+  `IBinaryInput` is not `IDisposable`.
+- **The tree is the host's.** `spec.Open(input, options)` returns an `IDisposable` tree; the host
+  disposes it, and keeps the input (and any store) alive until it has.
+- **A store the host passes in is borrowed.** `ISpillStore` is not `IDisposable`; Ksyrt never
+  closes it, and the host owns its lifetime.
+- **What Ksyrt opens through a host's factory is Ksyrt's.** Each `ISpillBuffer` from
+  `store.Open` is disposed by Ksyrt - on eviction, or when the tree is disposed - never by the
+  host, which never sees it.
+
+A new type that holds a resource decides which row it is before it is written, and the plan's
+"Ownership" table gains it.
+
 ## Project layout: folders by feature, not by technical layer
 
 Folders are namespaces, named for what they hold. The top level is **the language's features**,

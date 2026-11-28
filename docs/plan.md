@@ -187,15 +187,97 @@ Some answers are free (a fixed-size field's value) and some are a scan (the coun
 
 ### Processed data and hooks
 
-- **`process:`** decodes a sized attribute's bytes into a buffer and parses its type from a
-  `MemoryInput` over it. Nodes under it carry a stream identity of their own, which a host maps
-  back to the raw attribute's range. The decoded size is capped (configurable); over the cap the
-  node fails with a message rather than allocating gigabytes. A host may supply a store for big
-  decoded buffers (Argonaut would spill to a temp file).
-- **Custom processors** (`process: my_cipher(key)`) and **opaque types** are registered by name:
-  the escape hatch for whatever the language cannot describe.
-- **Imports** resolve through an `IKsyImportResolver` the host supplies, so Ksyrt never touches
-  the file system.
+`process:` says a sized attribute's bytes are encoded - `zlib`, `xor(key)`, `rol(n)`/`ror(n)`,
+or a custom processor - and its type is parsed from the *decoded* bytes, which exist nowhere in
+the input. Everywhere else Ksyrt reads through windows on the input and copies nothing; decoded
+bytes have to live somewhere. Real cases: a game save that is a small header and one zlib blob
+holding everything else, a zlib stream inside a container (SWF, PNG's `IDAT`), a save XOR'd with a
+key. Nodes under a processed attribute carry a stream identity of their own, which a host maps
+back to the raw attribute's range.
+
+**Transforms of one byte at a time need no buffer.** `xor` and `rol`/`ror` decode byte *i* from
+input byte *i* and its position alone, so they are a **decoding view**: an `IBinaryInput` over
+the raw attribute's window that transforms bytes as they are read. Zero copies, any size, as lazy
+as everything else.
+
+**zlib and custom processors are decoded into a buffer**, because a deflate stream cannot be
+entered in the middle:
+
+- **Decoding runs in `Settle`**, never on a budgeted query: the node is pending until its bytes
+  are decoded and sealed. Readers never see a half-decoded buffer, which is what makes moving it
+  from memory to a store (below) safe. Reading while decoding is still running is a later
+  refinement; the growth contract already allows it, but the move would need care.
+- **In memory up to a cap**, in pooled chunks rather than one array, so it can pass 2 GB without
+  needing one. The decoded size is not known until decoding ends, so the choice between memory
+  and a store is made on the way, not up front.
+- **Past the cap, into the host's store**, when one was given: Ksyrt opens a spill buffer, copies
+  the chunks in, returns them to the pool and carries on appending there. Without a store the node
+  fails with a message (`decoded size exceeds 64 MB`) and the rest of the tree stays readable.
+- **A guard against decompression bombs**: decoding also stops, failing the node, once the decoded
+  size passes a multiple of the encoded size.
+- **Decoded buffers are a cache, not a memo.** Every result is a pure function of the bytes, so a
+  decoded buffer can be dropped under a size bound and decoded again when it is next needed;
+  memory stays bounded however many processed nodes a user opens.
+- **Later, only if a format needs it:** a seekable index over a deflate stream (zlib's `zran`
+  technique - the decompressor's 32 KB window saved every few MB), which would let a host jump
+  into the middle of a multi-GB compressed stream without storing what it decodes to.
+
+The store is the host's; each buffer in it is Ksyrt's (see "Ownership" below):
+
+```csharp
+/// Where decoded bytes go once they outgrow memory. Supplied by the host and borrowed by
+/// Ksyrt, never closed by it - the host owns its lifetime (a temp folder deleted at shutdown).
+public interface ISpillStore
+{
+    /// A new buffer for one decoded attribute. The caller owns what this returns.
+    ISpillBuffer Open(long sizeHint);
+}
+
+/// Written once, in order, by the decoder; read afterwards like any input. Before Seal it is an
+/// input still arriving - LengthSettled is false - so Ksyrt's growth rules apply unchanged.
+public interface ISpillBuffer : IBinaryInput, IDisposable
+{
+    void Append(ReadOnlySpan<byte> bytes);   // the decoding thread only
+    void Seal();                             // LengthSettled is true from here on
+}
+```
+
+Append-only because decoding produces bytes once, in order; a host's buffer is then a temp file
+written sequentially and mapped on `Seal` (Argonaut has spill-to-temp-file origins already).
+
+**The options belong to reading an input, not to the spec.** A loaded `.ksy` is reused across
+inputs; the cap and the store are about one read of one input, so they are passed where the two
+meet:
+
+```csharp
+using var tree = spec.Open(input, new ReadOptions
+{
+    DecodedMemoryCap = 64 << 20,     // default 64 MB
+    MaxDecodedRatio = 1000,          // default: decoded may be at most 1000x the encoded size
+    SpillStore = store,              // default none: over the cap, the node fails
+});
+```
+
+**Custom processors** (`process: my_cipher(key)`) and **opaque types** are registered by name:
+the escape hatch for whatever the language cannot describe. A custom processor says whether it is
+a one-byte-at-a-time transform (a decoding view) or needs a buffer.
+
+**Imports** resolve through an `IKsyImportResolver` the host supplies, so Ksyrt never touches the
+file system.
+
+### Ownership
+
+Whoever opens something disposes it, one level at a time, and nobody releases what was handed to
+them:
+
+| Object | Opened by | Disposed by |
+|---|---|---|
+| the input (`IBinaryInput`) | host | host - Ksyrt never releases it, which is why it is not `IDisposable` |
+| `ISpillStore` | host | host - it is not `IDisposable` through Ksyrt's API; Ksyrt only borrows it |
+| the tree, from `spec.Open(input, options)` | host | host - the tree is `IDisposable` |
+| each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when its decoded node is evicted, or the tree is disposed |
+
+The host must keep the input and the store alive until it has disposed the tree.
 
 ### The public tree
 
@@ -262,8 +344,9 @@ Each step ends with its tests passing and the package usable for what it covers.
    `_root`, `_index`. The conformance runner and its pass list arrive here.
 5. **Large-file guarantees.** Static size analysis, arithmetic arrays, checkpoints, budgets,
    `Settle` with cancellation, the counting, synthetic and growing input tests.
-6. **Processing, hooks and imports.** `process:` with the size cap, custom processors, opaque
-   types, the import resolver.
+6. **Processing, hooks and imports.** Decoding views for `xor` and `rol`/`ror`; zlib into pooled
+   chunks with the memory cap, the ratio guard, `ISpillStore` and eviction; `ReadOptions`;
+   custom processors, opaque types, the import resolver.
 7. **Complete.** The `ksdump`-shaped JSON writer, the gallery agreement tests, robustness tests,
    benchmarks, the README's list of what is unsupported and where Ksyrt differs, a first package
    release.
@@ -273,7 +356,4 @@ the gallery formats agree with the reference compiler, and the laziness tests ho
 
 ## Open questions
 
-- **How big a processed buffer may grow** before it needs a host's store, and the default cap.
 - **Whether to offer Ksyrt to the Kaitai project's list of tools** once it is complete.
-- **CI**: GitHub Actions on Windows, macOS and Linux, as Argonaut's - the growth races surfaced
-  only on Windows there.
