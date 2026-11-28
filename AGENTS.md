@@ -123,3 +123,27 @@ find out what it is for.
 The public API is the product: every public member has a doc comment saying what it promises,
 including what it does not (a short span, a pending result). `GenerateDocumentationFile` is on
 and warnings are errors, so a missing one fails the build.
+
+## The lazy core: what placing and reading keep, and what they never do
+
+- **Placing is not reading.** An attribute is placed from the end of the one before it
+  (`KsObject.PlaceSeq`), and a placement asks of the attribute's bytes only that they are there
+  (`KsStream.CanRead`), plus the sizes and conditions its own expressions name. Values are read
+  when asked for and are not kept, except objects and arrays, which carry their own memos.
+- **Only final answers are memoised.** `Incomplete` is never published, and neither is anything
+  caused by the nesting limit (`KsObject.IsTransient`): it depends on how deep a read happened to
+  start, not on the bytes. Everything else - a placement, a failure, a value instance's result - is
+  written once with a compare-and-swap, and two threads can only do the same work twice.
+- **A walk of a repeat keeps starts, not objects.** `KsArray` places elements with
+  `TransientChildren`, which keeps nothing, so memory is eight bytes per element walked and not an
+  object each; the object of an element is made when that element is asked for.
+- **Order never changes an answer.** `LazyEqualsEagerTests` reads every case of the suite in
+  reading order and in a shuffled one and compares every node. Anything that would differ - an
+  array's range depending on whether it had been walked, `_io.pos` in an instance depending on
+  who asked first (it is where the first `seq` attribute that needs the instance starts, or the
+  end of the `seq`) - is defined as a function of the spec instead.
+- **Unsupported is an error on a node.** A `process:`, an import or an opaque type is
+  `AttributePlan.Unsupported` or a `Spec` problem naming the feature; it fails that node's value
+  and leaves placing, and so every sibling, alone. Nothing throws out of `Ksyrt.Tree`.
+- **A conformance case that starts passing is listed.** `Ksyrt.Tests/Conformance/passing.txt` is
+  the pass list; `KSYRT_UPDATE_CONFORMANCE=1` rewrites it from a run.

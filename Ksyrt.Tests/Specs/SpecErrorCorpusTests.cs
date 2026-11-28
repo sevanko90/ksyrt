@@ -8,7 +8,8 @@ namespace Ksyrt.Tests.Specs;
 /// file's structure give the diagnostic listed here, at the place the compiler's expected error
 /// (the comment each file opens with) names. The rest are errors of types, expressions and values
 /// - an unknown type, a bad size, a type mismatch - which load clean here and belong to the steps
-/// that check them; each of those steps moves its files into a list of its own.
+/// that check them; each of those steps moves its files into a list of its own (step 3's parse
+/// errors in <c>ExpressionCorpusTests</c>, step 4's name and type errors in <c>CompiledSpecTests</c>).
 /// </summary>
 public class SpecErrorCorpusTests
 {
