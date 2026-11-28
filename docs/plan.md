@@ -8,7 +8,8 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: planned. The repository holds the project skeleton and the input contract.
+Status: step 1 done - the input contract and `Streams` (the stream value type, every primitive,
+byte ranges, encodings), tested against the C# runtime as an oracle. Next: step 2, specs.
 
 ## Why interpret Kaitai
 
@@ -89,9 +90,12 @@ What is taken from it, credited in `THIRD-PARTY-NOTICES.txt`:
   to the next byte and dropping partial bits, end-of-stream counting pending bits as data, the
   terminator flags (include, consume, error at end of stream), `process_xor`,
   `process_rotate_left`, `process_zlib`, and the integer helpers (`Mod`, byte-array comparison).
-- **A test oracle**: the runtime's NuGet package, referenced by `Ksyrt.Tests` only, reads the
-  same random bytes as Ksyrt's stream, for every primitive, bit width and terminator
-  combination, and the two must agree.
+- **A test oracle**: the runtime's NuGet package (`KaitaiStruct.Runtime.CSharp` 0.11.0),
+  referenced by `Ksyrt.Tests` only, reads the same random bytes as Ksyrt's stream, for every
+  primitive, bit width and terminator combination, and the two must agree. That release does
+  not yet align to a byte inside its byte-oriented reads (the runtime's main branch does, and
+  0.11's generated code calls `AlignToByte` before each), so the oracle aligns explicitly before
+  them; Ksyrt follows the main branch.
 
 ## Layout
 
@@ -124,10 +128,21 @@ The features:
 
 ### Streams and objects
 
-A **stream** is a value type: the input, a window `[start, end)`, and a bit position. `size:` on
-an attribute opens a sub-stream over its bytes, which bounds everything under it - a child can
-never read past it, and a type it does not understand is skipped cleanly. Sub-streams cost nothing
-but the struct.
+A **stream** (`KsStream`) is a value type: the input, a window `[start, end)`, and a byte
+position with the bit-reading state. It is a mutable struct: reads advance the copy they are
+called on, as Kaitai's sequential reads expect, and copying it forks an independent cursor, so
+nothing is shared between readers. `size:` on an attribute opens a sub-stream over its bytes
+(`ReadWindow`), which bounds everything under it - a child can never read past it, and a type it
+does not understand is skipped cleanly. Sub-streams cost nothing but the struct; opening one
+checks that its bytes have arrived (an O(1) length check), never reads them.
+
+Every read returns a `ReadStatus` - `Done`, `EndOfStream` (final: past the window or a settled
+input, or a terminator missing with `eos-error`) or `Incomplete` (past what has arrived of an
+unsettled input) - and a read that is not `Done` leaves the stream unchanged, so it can be tried
+again once the input grows. `bytes` and `str` reads return a `ByteRange` (absolute offset and
+length), never an array; `KsEncoding.Decode` makes the string when the value is asked for. A
+`strz` in UTF-16 or UTF-32 ends at a whole aligned unit of 2 or 4 zero bytes, as in Kaitai 0.11.
+`size` with `terminator` is a terminator scan inside the sized window.
 
 An **object** is an instance of a user type at a place in a stream, with its parameters and
 parent. It holds, per attribute, a memo of what has been worked out: where the attribute starts,
@@ -333,10 +348,12 @@ Almost none of the expected values are written by hand:
 
 Each step ends with its tests passing and the package usable for what it covers.
 
-1. **Skeleton and reading.** `IBinaryInput` and `MemoryInput` (done); the stream value type,
+1. **Skeleton and reading** (done). `IBinaryInput` and `MemoryInput`; the stream value type,
    every primitive (`u1`-`u8`, `s1`-`s8`, `f4`, `f8`, `b1`-`b64` in both bit endiannesses),
    `bytes` with `size`/`size-eos`/`terminator`, `str`/`strz` with encodings (legacy code pages
-   through `CodePagesEncodingProvider`), and the `KaitaiStream` oracle tests.
+   through `CodePagesEncodingProvider`), and the `KaitaiStream` oracle tests. The integer helpers
+   (`Mod`, byte-array comparison) and `pad-right` moved to the steps that use them: expressions
+   (3) and attributes (4).
 2. **Specs.** YAML to keys with positions, diagnostics, specs built in code.
 3. **Expressions.** Parser, type checker, evaluator, with the expression-only conformance cases.
 4. **The lazy core.** Objects and memos, `seq`, sub-streams, `if`, all three repeats, `switch-on`,
