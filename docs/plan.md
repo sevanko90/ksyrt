@@ -587,7 +587,8 @@ Each step ends with its tests passing and the package usable for what it covers.
    and an object per element), and `TryGetCount` on an `until`/`eos` array walks unbudgeted.
 5. **Large-file guarantees.** Static size analysis, each repeat's classification, arithmetic
    arrays, checkpoints with look-back state, budgets, `Settle` with cancellation, `StructureWalk`,
-   `Locate`, index snapshots, and the counting, synthetic and growing input tests.
+   `Locate`, index snapshots, and the counting, synthetic and growing input tests. Designed in
+   "Step 5 in detail" below.
 6. **Processing, hooks and imports.** Decoding views for `xor` and `rol`/`ror`; zlib into pooled
    chunks with the memory cap, the ratio guard, `ISpillStore` and eviction; `ReadOptions`;
    custom processors, opaque types, the import resolver. `NoSpillStore` as the default.
@@ -600,6 +601,173 @@ Each step ends with its tests passing and the package usable for what it covers.
 
 "Complete" means: every conformance case is either passing or on a written list with a reason,
 the gallery formats agree with the reference compiler, and the laziness tests hold.
+
+### Step 5 in detail: large-file guarantees
+
+Step 4 left a correct graph that does too much work, and keeps too much, on a big input: a walk
+keeps every element's start, allocates about 1 KB an element, and runs to wherever it is asked
+with no limit. Step 5 makes the cost of every query bounded and visible. In order of dependency:
+
+**1. A walk allocates nothing per element.** The walk's cost is what a host pays for every
+megabyte, so this comes first, with a test that holds it.
+
+- `Placement` becomes a `readonly struct`. A memo still publishes by compare-and-swap, so
+  `MemberMemo` boxes a placement once, when it is kept - one per attribute per kept object, not
+  one per element walked.
+- A walk reuses one transient element object per nesting level instead of making one per
+  element: `KsObject` gains a reset to a new start (clearing its memos) that only a walk may
+  call, on an object that `TransientChildren` made and so nothing outside the walk can hold.
+  Child objects created inside it are transient the same way, and are dropped with the reset.
+- The `EvaluationContext` of a walk is already reused; nothing else on the loop may allocate.
+- **Test**: walking 1,000,000 elements of a size-only format (a length-prefixed record) allocates
+  under 64 bytes an element, measured with `GC.GetAllocatedBytesForCurrentThread` around the
+  walk, and the same for a fixed-size user type through `Locate`. `ReadBenchmarks` gains a walk
+  per megabyte for each repeat class.
+
+**2. Each repeat's class, from the spec.** Worked out once per attribute when it is compiled, and
+public, because a host says "this format is read from the start" from it before anything is read
+(Argonaut's 2.3):
+
+```csharp
+public enum RepeatAccess { Arithmetic, SizeOnlyWalk, FullParseWalk }
+```
+
+- **Arithmetic**: `repeat: expr` with a fixed element size (`ElementPlan.FixedBits`, which step 4
+  has). Static size analysis is extended where it is cheap: a `switch-on` whose cases (and
+  default) all have one fixed size is fixed; an `if` is not, ever.
+- **SizeOnlyWalk**: the element's end comes from sizes alone - a sized element (`size:`), or a
+  user type whose `seq` is placed by `size:`, fixed sizes and the small integers they name - with
+  no terminator, no `repeat: until` condition reading element values, and no nested walk.
+- **FullParseWalk**: anything else (a terminator, `size-eos` inside an unsized element, a nested
+  unsized repeat, a `repeat-until` testing a value).
+- Exposed as `KsNode.RepeatAccess` (null for a node that is not an array) and, without opening an
+  input, by `spec.AnalyseRepeats()` in `Ksyrt.Tree`: every repeated attribute by type path and
+  name, with its class and look-back kind (below). Tables (`pos:` instances) are not repeats and
+  need no class: they are constant time already.
+
+**3. Checkpoints instead of every start.** A walk keeps a **checkpoint every 1,024 elements**
+(element `k × 1024` → its start bit, in a growable `long[]`), so ten million elements cost about
+ten thousand longs.
+
+- Element `i` is found from checkpoint `i / 1024` and at most 1,023 placements forward.
+- Drawing rows asks for consecutive elements, which would cost up to 1,023 steps each. So an array
+  also keeps a **few recent blocks**: the starts of whole 1,024-element blocks it stepped through
+  (8 KB each), at most four, in an immutable array replaced by compare-and-swap, the oldest
+  dropped. Memory stays bounded per array; scrolling costs one block walk per 1,024 rows.
+- The snapshot rules of step 4 stay: published immutable, only ever replaced by one that reached
+  further, slots past the published count harmless because every walk writes the same values.
+- An `until`/`eos` array reports "at least `n`" (`ElementsFound`) and whether it is complete, as
+  now.
+
+**4. Look-back state.** The checker finds, per repeated attribute, the references its element's
+expressions make to the same array:
+
+- **None**: the element is placed and read from its start alone.
+- **Constant** (`_parent.items[_index - k].member`, `k` constant, `member` a `seq` scalar or a
+  value instance of the element type, one level deep): each checkpoint stores the `k` values the
+  references read (`KsValue`, a struct, so `k × members` values a checkpoint). Restarting at a
+  checkpoint seeds the elements before it as stubs whose memo for that member is already
+  published. Stepping forward from a checkpoint is iterative and keeps a sliding window of the
+  last `k` element objects, so `items[_index - 1]` finds the previous element there and never
+  recurses - which is what makes a delta-encoded array of a million elements readable at all
+  (today it recurses to element 0 and hits the nesting limit).
+- **Arbitrary** (any other reference to the array from its elements): forward only. Reading
+  element `i` steps from the array's start with a window over everything; under a budget it comes
+  back pending rather than running long. `AnalyseRepeats` reports it, so a host can say so.
+
+**5. Budgets.** A budget is a meter of work, carried by the node a host asks through:
+
+```csharp
+public sealed class KsBudget
+{
+    public KsBudget(long bytesRead, long steps);   // what the queries through it may spend, together
+    public static KsBudget Unlimited { get; }      // what an unbudgeted node uses
+    public bool IsSpent { get; }
+    public void Refill();                          // back to what it was made with: one per frame
+}
+
+KsNode Budgeted(KsBudget budget);                  // this node, and every node reached from it, metered
+```
+
+- A node made by `Budgeted` carries the budget, and so does every child, element and `Locate`
+  path reached from it; a node without one is unlimited, which is right for small formats and for
+  a background thread, and wrong for drawing - the README says so. Node equality ignores the
+  budget.
+- Every public member that can do work (`ReadValue`, `Status`, `Range`, the indexers,
+  `TryGetCount`, `ElementsFound`, the enumerator) installs the node's meter for the call, in a
+  thread-static scope, and the internals charge it where work happens: bytes read through
+  `KsStream` (not `CanRead`, which reads nothing), and one step per element placed or attribute
+  placed. Past the budget, the work stops and comes back **pending** - `KsEvaluation.Pending`,
+  `KsNodeStatus.Pending` - with the progress made so far published, so asking again (with a
+  refilled budget, or after a settle) carries on rather than starting over.
+- **Pending is never memoised**, exactly like `Incomplete` and the nesting limit
+  (`KsObject.IsTransient`): every place step 4 refuses to publish `Incomplete` refuses `Pending`
+  too, and an expression that meets a pending operand is pending, not failed. This is the step's
+  main correctness risk; the tests below check it at each memo.
+- The runtime still never blocks and has no threads. A budget is not thread-safe and belongs to
+  one thread's queries at a time.
+
+**6. `Settle`.** `tree.Settle(node, CancellationToken stopping)` does a node's pending work with
+no budget, on the calling thread, checking `stopping` at every step: its value for a scalar, its
+end for an object, its count and end for an array - not its descendants. It returns `Done`,
+`Incomplete` (the input has not arrived; the host waits and calls again) or `Stopped`. Stopping is
+transient like pending: nothing half-done is kept, but everything finished before it is.
+
+**7. `StructureWalk`.** `tree.Walk` walks, in input order, every repeat on the **kept spine**: the
+root, and the objects of its `seq` attributes that are not repeated, recursively. Arrays inside an
+element are not walked: elements are transient, and `Locate` walks inside the one element it needs.
+
+```csharp
+public sealed class StructureWalk
+{
+    WalkStatus Advance(long byteBudget, CancellationToken stopping); // Progressed, Complete, Incomplete
+    long ReachedOffset { get; }                                      // absolute byte the checkpoints cover
+}
+```
+
+- `byteBudget` is **distance covered in the input**, not bytes read: a size-only walk covers a
+  4 MB slice reading a few kilobytes, and progress is reported in the input's terms.
+- It drives the same `Advance` the arrays use, so its checkpoints are the ones lookups read.
+- `Incomplete` when the walk reached what has arrived of an unsettled input; the host waits
+  (`WaitForLength`) and calls again. It holds nothing of its own (the Ownership table).
+
+**8. `Locate`.** `tree.Locate(long offset, KsBudget budget)` returns the path from the root to the
+deepest node whose range holds byte `offset`, or pending:
+
+- An object: its `seq` attributes are placed in order until one holds the offset (instances are
+  not searched - a positioned instance is somewhere else by definition).
+- An array: arithmetic, or a binary search over the checkpoints and recent blocks, then steps
+  within the block; past the walk's reach it walks under the budget and comes back pending if the
+  budget runs out first.
+- Descends into a user-type element or a sized sub-stream; stops at a scalar, a string or bytes.
+- `KsLocation`: a status (`Found`, `Pending`, `Incomplete`, `Outside` - before the root or past
+  its end) and the nodes root first, each carrying the budget.
+
+**9. Index snapshots.** `tree.DetachIndex()` returns a `KsIndexSnapshot`: plain immutable data -
+the spec's fingerprint (a SHA-256 of its YAML as `ToYaml` writes it, computed once per
+`CompiledSpec`), the tree's start, and for each walked array on the kept spine its path, its
+checkpoints, its look-back values and how its walk ended (complete, failed, or open at a count).
+`spec.Open(input, at, kept)` adopts a snapshot whose fingerprint and start match, and ignores one
+that does not (`KsTree.AdoptedIndex` says which). Whether the bytes are the same is the host's to
+know. Recent blocks are not kept: they are a cache.
+
+**Tests**, beside each piece's own:
+
+- **Counting input**: element 9,000,000 of a size-only walk after `StructureWalk` reads only the
+  checkpoint's block; `Locate` of a byte 3 GB into a synthetic input reads the headers on its path
+  and the steps of one block; a snapshot adopted into a new tree answers the same with no walk.
+- **Budgets**: a query with a small budget comes back pending and its progress persists; the next
+  query with a refilled budget carries on; a pending result never ends up in a memo (read pending,
+  refill, read again: the value is right, at every memo kind - placement, value instance, array
+  count, element object).
+- **Growing input**: `StructureWalk` stops `Incomplete` at what has arrived and resumes as the
+  input grows; an `eos` array's count is not final until the input settles; `Settle` waits for
+  nothing and returns `Incomplete`.
+- **Look-back**: a delta-encoded array of 1,000,000 elements reads element 999,999 correctly,
+  bounded by the checkpoint, with no nesting-limit error; an arbitrary look-back is reported and
+  comes back pending under a small budget.
+- **Lazy equals eager** and the conformance pass list still hold; random budgets in the lazy
+  equals eager test (refilling until done) give the same answers.
 
 ### The README's usage example
 
