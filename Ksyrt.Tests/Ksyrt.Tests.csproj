@@ -3,9 +3,13 @@
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
+    <!-- The entry point is Benchmarks/BenchmarkProgram.cs, so `dotnet run -c Release` runs the
+         BenchmarkDotNet suites; the test runner does not need the generated one. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <!-- The C# runtime (MIT) as a test oracle for Streams only: never referenced by Ksyrt. -->
     <PackageReference Include="KaitaiStruct.Runtime.CSharp" Version="0.11.0" />

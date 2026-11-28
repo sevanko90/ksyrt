@@ -8,7 +8,11 @@ https://github.com/kaitai-io/kaitai_struct_csharp_runtime
 The reading rules in Ksyrt/Streams - byte- and bit-sized integer reads (ReadBitsIntBe,
 ReadBitsIntLe), alignment to a byte, end of stream, and the byte reads with a size, to the end
 of the stream and up to a single- or multi-byte terminator - are ported from KaitaiStream.cs in
-the Kaitai Struct C# runtime, rewritten to read spans of an IBinaryInput.
+the Kaitai Struct C# runtime, rewritten to read spans of an IBinaryInput. The expression
+language's integer modulo (KaitaiStream.Mod: the remainder made non-negative, a divisor of zero
+or below refused) and byte-array ordering (KaitaiStream.ByteArrayCompare: unsigned bytes in
+order, then length) in Ksyrt/Expressions are ported from the same file, the comparison
+rewritten to read byte ranges of an input in place.
 
 MIT License
 
