@@ -42,6 +42,11 @@ self-contained expected values ported. Next: step 4, the lazy core.
   Argonaut's `IByteSource`, with the same contracts. `IByteSource` extends it, so Argonaut needs
   no adapter and Ksyrt does not depend on Argonaut's idea of a document. Ksyrt owns the minimal
   reading contract; a host owns where the bytes came from and when they are released.
+- **File handling is optional, and lives in `Ksyrt.Storage`.** The core reads only through
+  `IBinaryInput` and spills only through `ISpillStore`; `Ksyrt.Storage` ships ready-made
+  implementations of both over the file system (`MappedInputSource`, `TempFileSpillStore`) so a
+  consumer does not have to write them. Nothing else in Ksyrt references it, and nothing touches
+  the disk unless the caller asks: the default store is `NoSpillStore` (see "Storage helpers").
 - **Laziness is designed in from the first commit**, not added later.
 - **It never blocks and never throws out of the tree API.** A value needing more work than the
   caller allowed comes back pending; one that cannot be read comes back as an error on its node,
@@ -128,6 +133,12 @@ The features:
 | `Budgets` | the budget, query results (ready, failed, incomplete, pending), `Settle`, `StructureWalk`, `Locate` and index snapshots |
 | `Tree` | the public tree a host walks, and node identity |
 | `Dump` | the JSON writer in `ksdump`'s shape |
+
+Out of the way of both, consumed by hosts rather than by the features:
+
+| Folder | Holds |
+|---|---|
+| `Storage` | ready-made file-system implementations of the host-side contracts: `MappedInputSource`, `TempFileSpillStore` |
 
 ## Design
 
@@ -341,9 +352,12 @@ entered in the middle:
 - **In memory up to a cap**, in pooled chunks rather than one array, so it can pass 2 GB without
   needing one. The decoded size is not known until decoding ends, so the choice between memory
   and a store is made on the way, not up front.
-- **Past the cap, into the host's store**, when one was given: Ksyrt opens a spill buffer, copies
-  the chunks in, returns them to the pool and carries on appending there. Without a store the node
-  fails with a message (`decoded size exceeds 64 MB`) and the rest of the tree stays readable.
+- **Past the cap, into the host's store**, when one was passed: Ksyrt opens a spill buffer,
+  copies the chunks in, returns them to the pool and carries on appending there. The default is
+  `NoSpillStore.Instance`, which declines: the node fails with a message (`decoded size exceeds
+  64 MB`) and the rest of the tree stays readable. Ksyrt cannot know whether a caller may write
+  to disk, or where, so it never does unless asked; a host that wants spills passes a
+  `TempFileSpillStore` (or its own store).
 - **A guard against decompression bombs**: decoding also stops, failing the node, once the decoded
   size passes a multiple of the encoded size.
 - **Decoded buffers are a cache, not a memo.** Every result is a pure function of the bytes, so a
@@ -357,7 +371,7 @@ The store is the host's; each buffer in it is Ksyrt's (see "Ownership" below):
 
 ```csharp
 /// Where decoded bytes go once they outgrow memory. Supplied by the host and borrowed by
-/// Ksyrt, never closed by it - the host owns its lifetime (a temp folder deleted at shutdown).
+/// Ksyrt, never closed by it - the host owns its lifetime.
 public interface ISpillStore
 {
     /// A new buffer for one decoded attribute. The caller owns what this returns.
@@ -373,8 +387,9 @@ public interface ISpillBuffer : IBinaryInput, IDisposable
 }
 ```
 
-Append-only because decoding produces bytes once, in order; a host's buffer is then a temp file
-written sequentially and mapped on `Seal` (Argonaut has spill-to-temp-file origins already).
+Append-only because decoding produces bytes once, in order; a buffer is then a temp file written
+sequentially and mapped on `Seal` - exactly what `TempFileSpillStore` does (below). Argonaut may
+pass its own store instead, to put spills beside its spill-to-temp-file origins.
 
 **The options belong to reading an input, not to the spec.** A loaded `.ksy` is reused across
 inputs; the cap and the store are about one read of one input, so they are passed where the two
@@ -385,8 +400,43 @@ using var tree = spec.Open(input, new ReadOptions
 {
     DecodedMemoryCap = 64 << 20,     // default 64 MB
     MaxDecodedRatio = 1000,          // default: decoded may be at most 1000x the encoded size
-    SpillStore = store,              // default none: over the cap, the node fails
+    SpillStore = store,              // default NoSpillStore.Instance: over the cap, the node fails
 });
+```
+
+### Storage helpers
+
+`Ksyrt.Storage` holds ready-made implementations of the two contracts a host otherwise has to
+write, so the common case - a file on disk, spills to the temp folder - is a line each, not a
+class each. It is
+a namespace of its own so that nothing in the core leans on it; hosts with their own byte
+sources and stores (Argonaut) never touch it.
+
+- **`MappedInputSource`** - an `IBinaryInput` over a file path, memory-mapped whole: one
+  contiguous read-only view, so every span is served whole and nothing is copied. Its length is
+  `new FileInfo(path).Length`, never the view's capacity (the OS rounds a view up to its page
+  size, and the padding would read as data). Settled from birth. `IDisposable`; whoever
+  constructs it disposes it, after every tree over it.
+- **`TempFileSpillStore`** - an `ISpillStore` whose `Open` creates a new temporary file (in
+  `Path.GetTempPath()` unless given a folder), opened with `FileOptions.DeleteOnClose` so a crash
+  leaves nothing behind on Windows and the file is unlinked on close elsewhere. Each buffer
+  appends sequentially through its `FileStream`; until `Seal` its `AvailableLength` is 0 and
+  `LengthSettled` false, so reads are incomplete under the ordinary growth rules; `Seal` flushes
+  and maps the file read-only, and reads are then served from the mapping. Disposing a buffer
+  unmaps and closes (so deletes) its file. The store is `IDisposable` as a class - not through
+  `ISpillStore` - and disposing it disposes any buffer still open, as a safety net.
+
+**The default is no store at all.** `NoSpillStore.Instance` - an `ISpillStore` that declines -
+is what `ReadOptions.SpillStore` holds unless set. It does no I/O, so it lives in the core
+(`Processing`, beside `ISpillStore`), not in `Ksyrt.Storage`, and the core never references
+`Ksyrt.Storage`. That keeps unit tests and every caller who has not opted in off the disk; a
+caller who wants spills creates a `TempFileSpillStore`, passes it, and disposes it after the
+trees that used it, like any store of its own. No temp file is created until a node first
+outgrows the memory cap.
+
+```csharp
+using var spills = new TempFileSpillStore();
+using var tree = spec.Open(input, new ReadOptions { SpillStore = spills });
 ```
 
 **Custom processors** (`process: my_cipher(key)`) and **opaque types** are registered by name:
@@ -404,13 +454,15 @@ them:
 | Object | Opened by | Disposed by |
 |---|---|---|
 | the input (`IBinaryInput`) | host | host - Ksyrt never releases it, which is why it is not `IDisposable` |
-| `ISpillStore` | host | host - it is not `IDisposable` through Ksyrt's API; Ksyrt only borrows it |
+| `ISpillStore`, passed in `ReadOptions` | host | host - it is not `IDisposable` through Ksyrt's API; Ksyrt only borrows it |
+| a `TempFileSpillStore` | host | host - it is a store passed in, so the row above applies; dispose it after the trees that used it |
+| a `MappedInputSource` | host | host - it is the input, so the first row applies |
 | the tree, from `spec.Open(input, options)` | host | host - the tree is `IDisposable` |
 | each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when its decoded node is evicted, or the tree is disposed |
 | `tree.Walk` (`StructureWalk`) | Ksyrt, with the tree | nobody - it holds nothing of its own; the host stops driving it before disposing the tree |
 | an index snapshot | Ksyrt, from `tree.DetachIndex()` | nobody - immutable data the host keeps as long as it likes |
 
-The host must keep the input and the store alive until it has disposed the tree.
+The host must keep the input and any store it passed alive until it has disposed the tree.
 
 ### The public tree
 
@@ -524,7 +576,10 @@ Each step ends with its tests passing and the package usable for what it covers.
    `Locate`, index snapshots, and the counting, synthetic and growing input tests.
 6. **Processing, hooks and imports.** Decoding views for `xor` and `rol`/`ror`; zlib into pooled
    chunks with the memory cap, the ratio guard, `ISpillStore` and eviction; `ReadOptions`;
-   custom processors, opaque types, the import resolver.
+   custom processors, opaque types, the import resolver. `NoSpillStore` as the default.
+   `Ksyrt.Storage`: `TempFileSpillStore` and `MappedInputSource` (wanted earlier by tests and the
+   README example, so it may land with step 4); tests that a store's files are gone once its
+   buffers and the store are disposed, and that a store which never receives a spill creates none.
 7. **Complete.** The `ksdump`-shaped JSON writer, the gallery agreement tests, robustness tests,
    benchmarks, the README's list of what is unsupported and where Ksyrt differs, the README's
    usage example (below), a first package release.
@@ -556,11 +611,11 @@ seq:
 ```
 
 ```csharp
-using Ksyrt.Input;
 using Ksyrt.Specs;
+using Ksyrt.Storage;
 
 var spec = KsySpec.Load(File.ReadAllText("sized_blob.ksy"));
-using var file = new MappedFile("big.bin");          // the host's own input - see below
+using var file = new MappedInputSource("big.bin");   // the file, memory-mapped whole
 
 // From the start of the file.
 using (var tree = spec.Open(file))
@@ -581,54 +636,10 @@ using (var tree = spec.Open(file, at: 1L << 30))
 }
 ```
 
-Ksyrt has **no file handling of its own**: it reads only through `IBinaryInput`, and where the
-bytes come from is the host's business. So the example brings its input with it - a whole
-memory-mapped file in about twenty lines, which is the point being made: any random-access bytes
-will do.
-
-```csharp
-using System.IO.MemoryMappedFiles;
-using Ksyrt.Input;
-
-/// A whole file, memory-mapped: one contiguous view, so every span is served whole.
-sealed unsafe class MappedFile : IBinaryInput, IDisposable
-{
-    private readonly MemoryMappedFile mapping;
-    private readonly MemoryMappedViewAccessor view;
-    private readonly byte* start;
-
-    public MappedFile(string path)
-    {
-        // The length is the file's, never the view's capacity: the OS rounds a view up to its
-        // page size, and the padding past the end would read as data.
-        AvailableLength = new FileInfo(path).Length;
-        this.mapping = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
-        this.view = this.mapping.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
-        this.view.SafeMemoryMappedViewHandle.AcquirePointer(ref this.start);
-    }
-
-    public long AvailableLength { get; }
-
-    public ReadOnlySpan<byte> GetContiguousSpan(long offset, int maxLength) =>
-        offset >= AvailableLength
-            ? ReadOnlySpan<byte>.Empty
-            : new ReadOnlySpan<byte>(this.start + offset, (int)Math.Min(maxLength, AvailableLength - offset));
-
-    public int CopyTo(long offset, Span<byte> destination)
-    {
-        var run = GetContiguousSpan(offset, destination.Length);
-        run.CopyTo(destination);
-        return run.Length;
-    }
-
-    public void Dispose()
-    {
-        this.view.SafeMemoryMappedViewHandle.ReleasePointer();
-        this.view.Dispose();
-        this.mapping.Dispose();
-    }
-}
-```
+The example reads through `Ksyrt.Storage.MappedInputSource`, the default file input (see
+"Storage helpers"). The core has no file handling of its own - it reads only through
+`IBinaryInput` - so the README says in a line that any random-access bytes will do, and that
+`MappedInputSource` is about twenty lines a host could write itself.
 
 What the example must show, and the README says in a line each:
 
@@ -636,16 +647,14 @@ What the example must show, and the README says in a line each:
 - **Nothing is read until asked for**: opening reads nothing; reading `version` and `data_size`
   1 GB in touches the four bytes there; `data` is a range, not a copy.
 - **Ksyrt reads through `IBinaryInput` and nothing else.** The host supplies it - a mapped file
-  as here, an array (`MemoryInput`, which Ksyrt does ship, for bytes already in memory), a piece
-  table, a download still arriving. The host opened it, so the host disposes it, after the trees
+  (`MappedInputSource`, as here), an array (`MemoryInput`, for bytes already in memory), a
+  piece table, a download still arriving. The host opened it, so the host disposes it, after the trees
   over it (the Ownership table's first row).
 - **Problems come back on the node** (a file too short for its `data_size` gives an error on
   `data`, not an exception), with one line showing how to check.
 
-**The example is compiled and run by a test**, so the README cannot drift from the API: the
-example's `MappedFile` lives in the test project (`Ksyrt.Tests/Support`) and the README shows that
-file's text. The test builds a file holding the format at offset 0 and again at 1 GB, as a
-**sparse file** - extended without writing the gap, and on Windows explicitly marked sparse, since
+**The example is compiled and run by a test**, so the README cannot drift from the API. The test
+builds a file holding the format at offset 0 and again at 1 GB, as a **sparse file** - extended without writing the gap, and on Windows explicitly marked sparse, since
 NTFS otherwise zero-fills the whole gigabyte when the second copy is written. It reads both
 through a counting input wrapped around the mapping and asserts that the read 1 GB in touched only
 the bytes of the format, never the gap.
