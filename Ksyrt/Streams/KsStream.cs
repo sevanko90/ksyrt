@@ -52,6 +52,21 @@ public partial struct KsStream
         ArgumentNullException.ThrowIfNull(input);
     }
 
+    /// <summary>
+    /// A stream over <paramref name="input"/> from <paramref name="start"/> to its end, at its
+    /// start: a format that begins part-way into the input, with <see cref="Pos"/> counted from
+    /// there. Its end is the input's, which for an input still arriving is not known until it
+    /// settles.
+    /// </summary>
+    /// <param name="input">The input to read.</param>
+    /// <param name="start">Where the window starts, from the start of the input; never negative.</param>
+    public KsStream(IBinaryInput input, long start)
+        : this(input, start, ToEndOfInput)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+    }
+
     private KsStream(IBinaryInput input, long start, long end)
     {
         this.input = input;
@@ -184,6 +199,22 @@ public partial struct KsStream
         var status = this.ReadBytes(size, out var range);
         window = status == ReadStatus.Done ? this.Window(range) : default;
         return status;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="count"/> bytes from <paramref name="offset"/> (from the start of
+    /// the input) could be read, without reading them or moving the cursor: <see cref="ReadStatus.Done"/>
+    /// when they have arrived inside the window, <see cref="ReadStatus.EndOfStream"/> past the
+    /// window or the end of a settled input, <see cref="ReadStatus.Incomplete"/> past what has
+    /// arrived of an input still arriving. What placing an attribute asks of its bytes: that they
+    /// are there, never what they say.
+    /// </summary>
+    /// <param name="offset">Where the bytes would start, from the start of the input.</param>
+    /// <param name="count">How many bytes; never negative.</param>
+    public readonly ReadStatus CanRead(long offset, long count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        return offset < this.start ? ReadStatus.EndOfStream : this.Reach(offset, count);
     }
 
     /// <summary>
