@@ -15,7 +15,9 @@ Step 2 loads every spec of `formats/` with no diagnostic and writes it back out
 (`Specs/SpecCorpusTests`); of `formats_err/`, the specs whose error is in the file's structure
 (a bad name, an unknown key, a malformed `meta`, broken YAML) give the diagnostic listed in
 `Specs/SpecErrorCorpusTests`, and the rest - errors of types, expressions and values, which later
-steps own - load clean until those steps list them. The conformance runner of later steps reads
+steps own - load clean until those steps list them. Step 3 parses every expression and
+`type`/`process` reference in `formats/` (`Expressions/ExpressionCorpusTests`), and lists the
+`formats_err/` specs whose error is a parse error. The conformance runner of later steps reads
 the same files with the suite's inputs and expectations.
 
 Update them by copying both folders from a newer commit and changing the commit above - never

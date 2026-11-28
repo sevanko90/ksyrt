@@ -8,11 +8,13 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: steps 1 and 2 done - the input contract and `Streams` (the stream value type, every
-primitive, byte ranges, encodings), tested against the C# runtime as an oracle; and `Specs`
-(a `.ksy` loaded into positioned keys and its structure, diagnostics, specs built in code, the
-YAML writer), with Kaitai's test-suite specs vendored and every one loading clean. Next: step 3,
-expressions.
+Status: steps 1 to 3 done - the input contract and `Streams` (the stream value type, every
+primitive, byte ranges, encodings), tested against the C# runtime as an oracle; `Specs` (a `.ksy`
+loaded into positioned keys and its structure, diagnostics, specs built in code, the YAML
+writer), with Kaitai's test-suite specs vendored and every one loading clean; and `Expressions`
+(the parser, the type checker against a scope interface, the evaluator over `KsValue` against a
+runtime interface), with every expression of the vendored specs parsing and the suite's
+self-contained expected values ported. Next: step 4, the lazy core.
 
 ## Why interpret Kaitai
 
@@ -168,12 +170,54 @@ path.
 
 ### Expressions
 
-Kaitai's expressions are typed: integers, floats, booleans, strings, byte arrays, enums, user
-types, arrays. Ksyrt parses each once to a syntax tree, checks its types against the resolved
-spec, and evaluates it over `KsValue`, a struct holding an integer, double, bool or reference -
-so arithmetic does not box. Kaitai's semantics where they differ from C#'s: `%` and integer `/`
-on negatives, string and array methods, `.to_i`, `.as<>`, `_io`, `_parent`, `_root`, `_index`,
-`_`.
+Kaitai's expressions are statically typed, so each is parsed and checked once and evaluated any
+number of times (`KsExpression.Compile`, then `Evaluate`). Evaluating re-parses nothing, looks
+nothing up by name, and allocates nothing for an integer or boolean result - a `repeat-until`
+condition run a million times is a million walks of a small tree.
+
+- **Parsing** (`ExpressionParser`) gives a syntax tree whose every node records its offset and
+  length in the text; `ExpressionDiagnostic.PositionIn` maps an offset to the `.ksy` line and
+  column through the `SpecScalar` it came from (exactly for plain and single-quoted scalars on
+  one line and for double-quoted ones without escapes; to the line for block scalars). A parse
+  error is a diagnostic, never an exception. Precedence is Kaitai's grammar, which follows
+  Python's: loosest first, `? :`, `or`, `and`, `not`, one non-chaining comparison, `|`, `^`,
+  `&`, shifts, `+ -`, `* / %`, unary `-` and `~`, then postfix - so `a & 1 == 1` is
+  `(a & 1) == 1`, unlike C. Literals: integers in four radixes with `_`, floats, raw `'...'` and
+  escaped `"..."` strings, f-strings, byte-array and array literals (a literal of integer
+  literals 0..255 is a byte array), enum literals with type paths. Upper-case names are invalid
+  at parse time, as the compiler's ID check makes them. `ParseReference` parses a `type:` or
+  `process:` reference with its argument expressions.
+- **Types** (`KsType`): integers keep the width and signedness they were read as (`u1`..`u8`,
+  `s1`..`s8`, `b2`..`b64`; `b1` is a boolean), and literals and arithmetic are plain `integer`;
+  floats, booleans, strings, byte arrays, named enums, user types, arrays of any of these, the
+  stream, and `any` (a `_parent` of several types, a ternary between user types), to which only
+  `.as<T>` applies. The checker resolves names through `IExpressionScope` - what a bare name, an
+  enum path or a type path means where the expression is, implemented by step 4 over the
+  resolved spec - and user-type members through `IExpressionUserType`, each to a type and a
+  slot; it resolves every operator and method against its operands' types and reports type
+  errors at the offending node. `ResultType` is what step 4 checks an `if`, a `size` or a
+  `repeat-expr` against.
+- **Values** (`KsValue`, a 32-byte struct): an integer of -2^63..2^64-1 (a 64-bit pattern and an
+  unsigned flag set only at 2^63 and above, so `s8` and `u8` both fit with one representation
+  each), a double, a bool, or a reference - a string, a byte array (an array, or a `ByteRange`
+  of an input read in place), an array (`IExpressionArray`), an enum value, a user-type object
+  (`IExpressionObject`) or a stream (`IExpressionStream`; `KsStreamValue` is one over a
+  `KsStream`). Evaluation reads bound names through `IExpressionRuntime` by slot. Failures -
+  division by zero, an index out of range, `to_i` of a non-number, a failed cast - are
+  `KsEvaluation` results with the failing node's offset; a runtime's incomplete or pending answer
+  passes through. `and`, `or` and `? :` evaluate only what decides them.
+- **Semantics where they differ from C#'s**: integer `/` rounds down (`-9837 / 13` is `-757`,
+  `expr_int_div`); `%` is the C# runtime's `Mod`, never negative, and a divisor of zero or below
+  fails (`-9837 % 13` is `4`, `expr_mod`); integers are exact over the whole range and wrap to
+  the low 64 bits read as signed outside it; signed and unsigned compare by value; bitwise
+  operators act as on infinite two's complement; `>>` is arithmetic and `<<` of 64 or more is 0;
+  strings count, index, reverse and order by code point; byte arrays order as unsigned bytes then
+  by length; `+` joins strings, byte arrays and arrays; integer `.as<uN>` truncates to the width.
+  The methods are the guide's: `to_s` (integer), `to_i` (float, boolean, enum, string with an
+  optional radix), `length`, `reverse`, `substring` (string), `length`/`size`, `first`, `last`,
+  `min`, `max`, `to_s(encoding)` (byte array, the encoding a literal resolved at check time),
+  `size`, `first`, `last`, `min`, `max` (array), `pos`, `size`, `eof` (stream); plus
+  `sizeof<T>`, `bitsizeof<T>` and `x._sizeof`.
 
 ### Repeats
 
@@ -394,7 +438,13 @@ Each step ends with its tests passing and the package usable for what it covers.
    the 32 whose error is structural (names, unknown keys, `meta`, YAML) give their listed
    diagnostic, and the other 124 - errors of types, expressions and values - load clean and wait
    for the steps that own those checks.
-3. **Expressions.** Parser, type checker, evaluator, with the expression-only conformance cases.
+3. **Expressions** (done). Parser, type checker, evaluator, with the expression-only
+   conformance cases: the self-contained asserts of the suite's `.kst` files ported as unit tests
+   (`Expressions/KstExpressionTests`, the actual side compiled from the vendored spec's own value
+   instances); all 1,063 expressions and 1,198 `type`/`process` references of `formats/` parse;
+   of `formats_err/`, the 13 whose error is a parse error give it at the compiler's offset, and
+   the rest parse clean and wait for the checker over resolved names in step 4. BenchmarkDotNet
+   runs from the test project; arithmetic, comparison and byte-range comparison allocate nothing.
 4. **The lazy core.** Objects and memos, `seq`, sub-streams, `if`, all three repeats, `switch-on`,
    enums, `contents` and `valid`, parameters, value and positioned instances, `_io`, `_parent`,
    `_root`, `_index`. The conformance runner and its pass list arrive here.
