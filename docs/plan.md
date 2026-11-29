@@ -1572,7 +1572,49 @@ tools in one line each, the line format in a short example, and the command-line
 against a node, which needs a public way to evaluate an expression in a node's scope); a `dump`
 tool over `KsDump` for a small subtree as JSON; a `dotnet tool` package for users who do have
 .NET; macOS signing and notarisation (an unsigned binary needs `xattr -d com.apple.quarantine`,
-which the README says).
+which the README says) - its steps are below, and it comes before the first release that ships the
+server.
+
+### Before the first server release: macOS signing
+
+The osx binaries are ad-hoc signed today (`codesign -dv` says `Signature=adhoc`), so a downloaded
+one is refused by Gatekeeper until its quarantine flag is removed. Argonaut (the sibling repository
+`BigJsonViewer`) already signs and notarises with the same Developer ID; this follows its
+`publish.yml` and `scripts/package-macos.sh`, minus what a bare command-line binary does not need
+(no `.app`, no Velopack, no installer certificate).
+
+1. **Secrets on this repository.** ksyrt has none. Set `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`,
+   `NOTARY_KEY_P8`, `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID` with `gh secret set -R
+   sevanko90/ksyrt`, from the same local `.p12` and `.p8` as Argonaut's (GitHub never gives a
+   secret's value back). The installer certificate is not needed. Argonaut's planned renewal script
+   (`docs/signing-renewal-plan.md` there) then sets both repositories' secrets.
+2. **Entitlements**, `Ksyrt.Mcp/entitlements.plist`: `com.apple.security.cs.allow-jit` and
+   `com.apple.security.cs.allow-unsigned-executable-memory`, which CoreCLR needs under the hardened
+   runtime. Not `disable-library-validation`: the single-file publish has no separate native
+   libraries (the publish folder holds only `ksyrt-mcp`), so check that still holds when it is added.
+3. **Sign in the `server` job, osx RIDs only, on a tag or `workflow_dispatch`** (secrets are not
+   given to pull requests from forks, and notarising every PR is slow). Import the certificate
+   into a temporary keychain exactly as Argonaut's "Import signing certs + notary credentials"
+   step does (and delete it in an `always()` step), store the notary key with `xcrun notarytool
+   store-credentials ksyrt-notary`, then:
+   `codesign --force --timestamp --options runtime --entitlements Ksyrt.Mcp/entitlements.plist
+   --sign "Developer ID Application: Marc Evans (5S97A7W8W5)" publish/ksyrt-mcp`.
+   Re-signing a .NET single-file bundle after it is built is supported (the bundler leaves room
+   for the signature); `codesign --verify --strict -vv` and `codesign -dv` (flags show `runtime`,
+   Authority the Developer ID) check it.
+4. **Test after signing, not before**: the order becomes publish, sign, run the `Published` tests.
+   The hardened runtime is what would kill a binary missing an entitlement, and only the signed
+   binary has it.
+5. **Notarise**: `notarytool` does not take a bare Mach-O, so `ditto -c -k --keepParent` it into
+   a zip, `xcrun notarytool submit ksyrt-mcp.zip --keychain-profile ksyrt-notary --wait`, and fail
+   the job unless it says `Accepted` (on failure print `notarytool log`). A bare binary cannot be
+   stapled: Gatekeeper finds the ticket online the first time it runs, so an offline first run of a
+   downloaded copy is still refused. If that matters, ship a signed `.pkg` installing to
+   `/usr/local/bin` instead, which staples but needs the installer certificate too.
+6. **Release** the notarised binary as before, and add `osx-x64` to the matrix (Intel Macs; it
+   cross-publishes on the macOS runner). Drop the README's `xattr` workaround once it ships.
+7. **Verify by hand once**: download the release asset in a browser (so it is quarantined), run it
+   from a terminal and from an MCP client, and check `spctl --assess -vv --type install` on the zip.
 
 ## Open questions
 
