@@ -195,7 +195,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         try
         {
             var first = index;
-            while (first > 0 && this.MemoAt(first - 1).Placement is null)
+            while (first > 0 && !this.MemoAt(first - 1).TryGetPlacement(out _))
             {
                 first--;
             }

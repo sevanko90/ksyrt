@@ -202,7 +202,6 @@ internal sealed class ScratchMemo(Attributes.AttributeDefinition attribute) : Me
     public void Reset()
     {
         this.hasScratchPlacement = false;
-        this.scratchPlacement = default;
         this.ForgetAll(out var forgotten);
         if (forgotten is not null)
         {

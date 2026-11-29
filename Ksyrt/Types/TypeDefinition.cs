@@ -45,6 +45,7 @@ internal sealed class TypeDefinition : IExpressionUserType
         this.Compiled = compiled;
         this.Source = source;
         this.LexicalParent = lexicalParent;
+        this.BitsAreLittleEndian = source.Meta?.BitEndian is { } order ? order == SpecByteOrder.Little : lexicalParent?.BitsAreLittleEndian ?? false;
 
         this.seq = new AttributeDefinition[source.Seq.Count];
         for (var i = 0; i < this.seq.Length; i++)
@@ -141,21 +142,7 @@ internal sealed class TypeDefinition : IExpressionUserType
     }
 
     /// <summary>Whether bit-sized integers without <c>le</c> or <c>be</c> read least significant bit first: the nearest <c>meta/bit-endian</c>, big by default.</summary>
-    public bool BitsAreLittleEndian
-    {
-        get
-        {
-            for (var type = this; type is not null; type = type.LexicalParent)
-            {
-                if (type.Source.Meta?.BitEndian is { } order)
-                {
-                    return order == SpecByteOrder.Little;
-                }
-            }
-
-            return false;
-        }
-    }
+    public bool BitsAreLittleEndian { get; }
 
     /// <summary>How numbers without <c>le</c> or <c>be</c> are read in this type: the nearest <c>meta/endian</c>.</summary>
     public EndianPlan Endianness
