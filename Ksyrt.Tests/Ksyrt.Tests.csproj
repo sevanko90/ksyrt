@@ -6,6 +6,8 @@
     <!-- The entry point is Benchmarks/BenchmarkProgram.cs, so `dotnet run -c Release` runs the
          BenchmarkDotNet suites; the test runner does not need the generated one. -->
     <GenerateProgramFile>false</GenerateProgramFile>
+    <!-- Support/SparseFiles marks a file sparse on Windows through a P/Invoke the source generator writes. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

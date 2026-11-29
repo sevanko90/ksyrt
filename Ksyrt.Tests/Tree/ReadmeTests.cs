@@ -57,6 +57,54 @@ public class ReadmeTests
         }
     }
 
+    [Fact]
+    public void TheUsageExample_ReadsTheSameFormatAGigabyteIn_TouchingOnlyTheBytesOfIt()
+    {
+        const long Gigabyte = 1L << 30;
+        var blob = new byte[] { 7, 0, 0, 3, 0xAA, 0xBB, 0xCC };
+        var path = Path.Combine(Path.GetTempPath(), "ksyrt-sparse-" + Guid.NewGuid().ToString("N") + ".bin");
+        try
+        {
+            // A sparse file: the gap between the two copies is never written. On Windows NTFS would
+            // otherwise write the whole gigabyte as zeros when the second copy goes in.
+            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+            {
+                SparseFiles.Mark(stream);
+                stream.Write(blob);
+                stream.Position = Gigabyte;
+                stream.Write(blob);
+            }
+
+            var spec = KsySpec.Load(SizedBlob);
+            using var file = new MappedInputSource(path);
+            Assert.Equal(Gigabyte + blob.Length, file.AvailableLength);
+
+            var fromTheStart = new CountingInput(file);
+            using (var tree = spec.Open(fromTheStart))
+            {
+                Assert.Equal(7, tree.Root["version"].AsInteger());
+                Assert.Equal(3, tree.Root["data_size"].AsInteger());
+                Assert.Equal(new ByteRange(4, 3), tree.Root["data"].AsBytes());
+            }
+
+            var gigabyteIn = new CountingInput(file);
+            using (var tree = spec.Open(gigabyteIn, at: Gigabyte))
+            {
+                Assert.Equal(7, tree.Root["version"].AsInteger());
+                Assert.Equal(3, tree.Root["data_size"].AsInteger());
+                Assert.Equal(new ByteRange(Gigabyte + 4, 3), tree.Root["data"].AsBytes());
+            }
+
+            Assert.True(gigabyteIn.DistinctBytesRead <= 4, $"Reading the format a gigabyte in read {gigabyteIn.DistinctBytesRead} bytes.");
+            Assert.All(gigabyteIn.Reads, read => Assert.True(read.Offset >= Gigabyte, $"A read at {read.Offset} is before the format."));
+            Assert.True(fromTheStart.DistinctBytesRead <= 4);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private const string Archive = "meta:\n  id: archive\n  endian: le\n  encoding: UTF-8\nseq:\n  - id: magic\n    contents: ARC1\n  - id: num_files\n    type: u2\n  - id: files\n    type: file_entry\n    repeat: expr\n    repeat-expr: num_files\ntypes:\n  file_entry:\n    seq:\n      - id: name_len\n        type: u1\n      - id: name\n        type: str\n        size: name_len\n      - id: body_size\n        type: u4\n      - id: body\n        size: body_size\n";
 
     private const int BodySize = 1000;
