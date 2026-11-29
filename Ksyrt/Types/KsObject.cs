@@ -776,6 +776,22 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             }
             else
             {
+                if (plan.Stream is null)
+                {
+                    // No pos and no io: where a compiled parser finds the stream when it reads this instance, which is
+                    // what _io.pos is in an instance's expressions - at the start of the first seq attribute that needs
+                    // it, otherwise at the end of the seq. A function of the spec, never of what was read first.
+                    var here = context.ReadName(Slots.Io);
+                    if (!here.IsDone)
+                    {
+                        return here.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending
+                            ? Placement.Waiting(here.Status)
+                            : Placement.Failed(this.StartBits, KsObject.ErrorOf(here, "The position of the stream could not be worked out."));
+                    }
+
+                    stream = ((KsStreamValue)here.Result.AsStream()).Stream;
+                }
+
                 startBits = stream.Offset * 8;
             }
 

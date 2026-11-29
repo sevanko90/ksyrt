@@ -157,7 +157,6 @@ internal static class AttributeCompiler
         private readonly TypeDefinition owner = attribute.Owner;
         private readonly SpecMap map = attribute.Source.Map;
         private SpecDiagnostic? problem;
-        private SpecDiagnostic? unsupported;
         private bool hasRepeat;
 
         public AttributePlan Build()
@@ -168,16 +167,6 @@ internal static class AttributeCompiler
             var attributeScope = new AttributeScope(this.owner, this.hasRepeat);
 
             var ifExpression = this.Expression("if", this.map.Find("if"), attributeScope, KsTypeKind.Boolean);
-            if (this.map.Find("pos") is null && this.map.Find("io") is null && attribute.IsInstance && !attribute.IsValueInstance)
-            {
-                // Read at wherever the stream happens to be: a position that depends on what was read
-                // before, which a lazy read has no answer to.
-                this.unsupported ??= new SpecDiagnostic(
-                    SpecProblem.UnsupportedFeature,
-                    attribute.Source.Position,
-                    KsError.Unsupported("an instance with no 'pos' (it would read wherever the stream was left)").Message);
-            }
-
             if (attribute.IsValueInstance)
             {
                 foreach (var key in new[] { "size", "size-eos", "type", "pos", "io", "contents", "terminator", "process" })
@@ -195,8 +184,6 @@ internal static class AttributeCompiler
                 {
                     Diagnostic = this.problem,
                     Problem = this.ProblemError(),
-                    UnsupportedDiagnostic = this.unsupported,
-                    Unsupported = this.UnsupportedError(),
                     If = ifExpression,
                     Repeat = RepeatKind.None,
                     ValueExpression = compiled.Expression,
@@ -225,8 +212,6 @@ internal static class AttributeCompiler
                     || stream is not null || process is not null || element is null || UsesExpressions(element),
                 Diagnostic = this.problem,
                 Problem = this.ProblemError(),
-                UnsupportedDiagnostic = this.unsupported,
-                Unsupported = this.UnsupportedError(),
                 If = ifExpression,
                 Repeat = repeat,
                 RepeatCount = repeatCount,
@@ -1036,12 +1021,6 @@ internal static class AttributeCompiler
         };
 
         private KsError? ProblemError() => this.problem is null ? null : KsError.Spec(this.problem.Message);
-
-        private KsError? UnsupportedError() => this.unsupported is null ? null : KsError.Unsupported(UnsupportedFeatureOf(this.unsupported));
-
-        /// <summary>The feature a diagnostic of <see cref="SpecProblem.UnsupportedFeature"/> names: its message without the closing words.</summary>
-        private static string UnsupportedFeatureOf(SpecDiagnostic diagnostic)
-            => diagnostic.Message.EndsWith(" is not supported yet.", StringComparison.Ordinal) ? diagnostic.Message[..^" is not supported yet.".Length] : diagnostic.Message;
 
         /// <summary>Where the attribute's <paramref name="key"/> is, or the attribute when it has none.</summary>
         private SpecPosition AttributeKeyPosition(string key) => this.map.FindEntry(key)?.Key.Position ?? attribute.Source.Position;

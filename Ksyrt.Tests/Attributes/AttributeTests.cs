@@ -285,19 +285,59 @@ public class AttributeTests
     }
 
     [Fact]
-    public void AnInstanceWithNoPos_FailsOnItsNode_NamingTheFeature_AndTheRestStaysReadable()
+    public void AnInstanceWithNoPos_IsReadAtTheEndOfTheSeq()
     {
         using var tree = OpenedSpec.Over(
-            "meta: {id: t}\nseq:\n  - {id: a, type: u1}\n  - {id: b, type: u1}\ninstances:\n  floating: {size: 2}\n",
+            "meta: {id: t}\nseq:\n  - {id: a, type: u1}\n  - {id: b, type: u1}\ninstances:\n  after: {type: u2be}\n",
             1, 2, 3, 4);
 
-        var floating = tree.Root["floating"];
-        Assert.Equal(KsNodeStatus.Failed, floating.Status);
-        Assert.Equal(KsErrorKind.Unsupported, floating.Error!.Kind);
-        Assert.Contains("no 'pos'", floating.Error.Message, StringComparison.Ordinal);
-        Assert.Equal(ExpressionStatus.Failed, floating.ReadValue().Status);
-        Assert.Equal(2, tree.Root["b"].AsInteger());
-        Assert.Equal(1, tree.Root["a"].AsInteger());
+        var after = tree.Root["after"];
+
+        Assert.Equal(0x0304, after.AsInteger());
+        Assert.Equal(2, after.Range.Offset);
+    }
+
+    [Fact]
+    public void AnInstanceWithNoPos_ThatASeqAttributeNeeds_IsReadAtThatAttributesStart()
+    {
+        using var tree = OpenedSpec.Over(
+            "meta: {id: t}\nseq:\n  - {id: head, type: u1}\n  - {id: body, size: inst.len}\n  - {id: tail, type: u1}\ninstances:\n  inst: {type: lenbox}\ntypes:\n  lenbox:\n    seq:\n      - {id: len, type: u1}\n",
+            1, 2, 3, 9);
+
+        // The instance is asked for while body is read, so the stream is at body's start: byte 1.
+        Assert.Equal(1, tree.Root["inst"].Range.Offset);
+        Assert.Equal(2, tree.Root["inst"]["len"].AsInteger());
+        Assert.Equal(new ByteRange(1, 2), tree.Root["body"].AsBytes());
+        Assert.Equal(9, tree.Root["tail"].AsInteger());
+    }
+
+    [Fact]
+    public void AnInstanceWithNoPos_AndAnIo_IsReadInThatStreamAtItsCursor()
+    {
+        using var tree = OpenedSpec.Over(
+            "meta: {id: t}\nseq:\n  - {id: size, type: u1}\n  - {id: blob, size: size, type: inner}\ninstances:\n  in_blob: {io: blob._io, type: u1}\ntypes:\n  inner:\n    seq:\n      - {id: x, type: u1}\n",
+            2, 7, 8, 5);
+
+        var inBlob = tree.Root["in_blob"];
+
+        // The stream of blob is its two bytes, 7 and 8, and it is at its start where the expression names it.
+        Assert.Equal(KsNodeStatus.Ready, inBlob.Status);
+        Assert.Equal(7, inBlob.AsInteger());
+        Assert.Equal(1, inBlob.Range.Offset);
+    }
+
+    [Fact]
+    public void AnInstanceWithNoPos_ReadsTheSameWhateverIsReadFirst()
+    {
+        const string Ksy = "meta: {id: t}\nseq:\n  - {id: a, type: u1}\ninstances:\n  p: {type: u1}\n  q: {type: u1}\n";
+
+        using var forwards = OpenedSpec.Over(Ksy, 1, 2, 3);
+        using var backwards = OpenedSpec.Over(Ksy, 1, 2, 3);
+
+        var forwardValues = (forwards.Root["p"].AsInteger(), forwards.Root["q"].AsInteger());
+        var backwardValues = (backwards.Root["q"].AsInteger(), backwards.Root["p"].AsInteger());
+
+        Assert.Equal(forwardValues, (backwardValues.Item2, backwardValues.Item1));
     }
 
     [Fact]

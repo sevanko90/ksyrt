@@ -272,9 +272,6 @@ the dump is compared with ksdump's over.
 Each of these fails at the node that uses it, and says so (`KsErrorKind.Unsupported`, or a
 `SpecProblem` in `Check`); nothing else is affected.
 
-- **An instance with no `pos`** (and no `io`). Kaitai's parsers read it wherever the stream was left,
-  which depends on what was read before it; Ksyrt's answers do not depend on the order things are
-  read in. Give the instance a `pos`. (The ELF format's `flags_obj` is one.)
 - **Opaque types read by host code.** With `ks-opaque-types: true` an undefined type name is taken
   from `SpecOptions.OpaqueTypes`, as another spec; one written as .NET code is not supported.
 - **An element that reads the array it is in, as the parser has filled it so far.** In a compiled
@@ -294,7 +291,8 @@ Each of these fails at the node that uses it, and says so (`KsErrorKind.Unsuppor
 - **It reads lazily.** A `seq` attribute is read when asked for, so an error past the first one does
   not hide what comes before it, and an attribute nobody asks about is never read.
 - **`_io.pos` in an instance is defined by the spec**, not by read order: it is where the first `seq`
-  attribute that needs the instance starts, or the end of the `seq`.
+  attribute that needs the instance starts, or the end of the `seq`. An instance with no `pos` is read
+  there, which is where a compiled parser finds the stream when it reads it.
 - **Decoding is capped.** A `process:` that decodes to more than `ReadOptions.DecodedMemoryCap`
   (or more than the ratio guard allows of a small input) fails its node, which a compiled parser
   would let fill memory.
