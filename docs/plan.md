@@ -8,7 +8,7 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: steps 1 to 3 done - the input contract and `Streams` (the stream value type, every
+Status: steps 1 to 5 done - the input contract and `Streams` (the stream value type, every
 primitive, byte ranges, encodings), tested against the C# runtime as an oracle; `Specs` (a `.ksy`
 loaded into positioned keys and its structure, diagnostics, specs built in code, the YAML
 writer), with Kaitai's test-suite specs vendored and every one loading clean; and `Expressions`
@@ -19,7 +19,11 @@ self-contained expected values ported; and the lazy core (the object graph with 
 parameters, value and positioned instances, the three repeats by arithmetic or a forward walk,
 the checker over resolved names, and the public tree: `spec.Open`, `KsNode` structs), with the
 conformance runner passing 278 of the suite's 320 cases - the rest wait on `process:` (23),
-imports (16), opaque types (2), and one debug-mode case. Next: step 5, large-file guarantees.
+imports (16), opaque types (2), and one debug-mode case; and the large-file guarantees (a walk
+allocating about 8 bytes an element, checkpoints with recent blocks, each repeat's class from the
+spec, budgets whose pending results are never memoised, `Settle`, a resumable `StructureWalk`,
+`Locate`, index snapshots, and constant look-back carried by the checkpoints). Next: step 6,
+processing, hooks and imports.
 
 ## Why interpret Kaitai
 
@@ -650,8 +654,29 @@ Each step ends with its tests passing and the package usable for what it covers.
 5. **Large-file guarantees.** Static size analysis, each repeat's classification, arithmetic
    arrays, checkpoints with look-back state, budgets, `Settle` with cancellation, `StructureWalk`,
    `Locate`, index snapshots, and the counting, synthetic and growing input tests. Designed in
-   "Step 5 in detail" below.
-6. **Processing, hooks and imports.** Decoding views for `xor` and `rol`/`ror`; zlib into pooled
+   "Step 5 in detail" below. **Done**, with what it found:
+   - **Look-back reaches other instances, not the one being defined.** The checker rejects a
+     value instance that reads itself (`value: _parent.samples[_index - 1].value + delta`) as a
+     type-inference cycle, so the delta example cannot be written; an element reading a different
+     instance of the elements before it (`pair = scaled + samples[_index - 1].scaled`) is carried
+     by the checkpoints. Look-back the checkpoints cannot carry (a switch element, a terminator,
+     `repeat-until`, `size-eos`, a reach over 8, a subscript other than `_index - k`) is
+     `Arbitrary`: read forwards from the array's start, pending under a budget.
+   - **A budget too small to finish one element, or one block of look-back steps, never makes
+     progress**: such a node needs `Settle`, which the README says (step 7).
+   - **Navigation under a budget** reaches pending nodes (`Budgeted(b)["a"][3]["c"]` while `a`
+     is still pending) that resolve once their parents do, equal and hashing equal to the node
+     they become - a host keys rows by them.
+   - **Speed.** Allocation fell about 100x (a 100,000-record walk: 97 MB to 0.8 MB), at a cost
+     of about 24% in walk time and 130 ns on a small read, from the struct `Placement` and the
+     scratch objects. Kept: the read cost is invisible per row, and recovering the walk cost
+     needed more branching on the kept-object path. The lever that matters is elsewhere: an
+     element of a small user type costs about 170 ns, ten times a primitive element, which is
+     seconds on a multi-GB file of small records. Profiling that is in step 6.
+6. **Processing, hooks and imports.** First, a profile of the per-element cost of a user-type
+   element in a walk (about 170 ns against about 18 ns for a primitive one), against a real
+   format (a ZIP central directory, a container's chunk list), taking only changes that leave the
+   code as clean or cleaner. Decoding views for `xor` and `rol`/`ror`; zlib into pooled
    chunks with the memory cap, the ratio guard, `ISpillStore` and eviction; `ReadOptions`;
    custom processors, opaque types, the import resolver. `NoSpillStore` as the default.
    `Ksyrt.Storage`: `TempFileSpillStore` and `MappedInputSource` (wanted earlier by tests and the
