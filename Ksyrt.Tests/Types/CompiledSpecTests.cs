@@ -1,6 +1,7 @@
 using Ksyrt.Budgets;
 using Ksyrt.Specs;
 using Ksyrt.Tests.Support;
+using Ksyrt.Tree;
 using Ksyrt.Types;
 
 namespace Ksyrt.Tests.Types;
@@ -32,5 +33,33 @@ public class CompiledSpecTests
             .ToList();
 
         Assert.True(unexpected.Count == 0, string.Join(Environment.NewLine, unexpected));
+    }
+
+    [Fact]
+    public void ATypeThatHoldsItselfWithItsOwnParent_HasTheParentItsOtherHolderGives()
+    {
+        // The ELF format's verdaux_entry: a linked list whose every entry says its parent is the first one's.
+        const string Ksy = """
+            meta: {id: t}
+            seq:
+              - {id: owner, type: holder}
+            types:
+              holder:
+                seq:
+                  - {id: linked, type: u1}
+                  - {id: first, type: entry}
+              entry:
+                seq:
+                  - {id: more, type: u1}
+                  - {id: next, type: entry, parent: _parent, if: more != 0}
+                instances:
+                  name_known:
+                    value: _parent.linked == 1
+            """;
+        var spec = KsySpec.Load(Ksy);
+
+        Assert.Empty(spec.Check());
+        using var tree = spec.Open(new Ksyrt.Input.MemoryInput(new byte[] { 1, 1, 1, 0 }));
+        Assert.True(tree.Root["owner"]["first"]["next"]["name_known"].AsBoolean());
     }
 }

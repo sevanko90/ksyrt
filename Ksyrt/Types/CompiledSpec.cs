@@ -132,6 +132,13 @@ internal sealed class CompiledSpec
                     continue;
                 }
 
+                if (ReferenceEquals(attribute.Owner, type) && parent.Text.Trim() == "_parent")
+                {
+                    // A type that holds itself and gives the copy its own parent (a linked list: next, parent: _parent)
+                    // adds no parent that its other holders did not: the answer would only be the answer being found.
+                    continue;
+                }
+
                 var scope = new AttributeScope(attribute.Owner, map.Find("repeat") is not null);
                 var compiled = KsExpression.Compile(parent.Text, scope);
                 if (compiled.Expression?.ResultType is { Kind: KsTypeKind.UserType } resultType)
