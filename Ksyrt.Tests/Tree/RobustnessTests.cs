@@ -285,22 +285,38 @@ public class RobustnessTests
         switch (partial.ValueKind)
         {
             case JsonValueKind.Object:
-                var names = final.EnumerateObject().Select(member => member.Name).ToList();
-                var seen = partial.EnumerateObject().Select(member => member.Name).ToList();
-                if (!names.SequenceEqual(seen))
-                {
-                    return $"{path}: its members are [{string.Join(",", seen)}] now and [{string.Join(",", names)}] in the end";
-                }
-
+                // A member with no value in the end is left out of the dump, so one that is still to arrive may be in this one and not in that.
+                var finalMembers = final.EnumerateObject().ToDictionary(member => member.Name, member => member.Value);
+                var lastSeen = -1;
+                var finalOrder = finalMembers.Keys.ToList();
                 foreach (var member in partial.EnumerateObject())
                 {
-                    if (Inconsistency(path + member.Name + "/", member.Value, final.GetProperty(member.Name)) is { } inside)
+                    if (!finalMembers.TryGetValue(member.Name, out var inTheEnd))
+                    {
+                        if (member.Value.ValueKind == JsonValueKind.String && member.Value.GetString() == DumpedNodes.Incomplete)
+                        {
+                            continue;
+                        }
+
+                        return $"{path}: it has the member {member.Name} now ({Short(member.Value)}) and none in the end";
+                    }
+
+                    var at = finalOrder.IndexOf(member.Name);
+                    if (at < lastSeen)
+                    {
+                        return $"{path}: its members are not in the same order as in the end";
+                    }
+
+                    lastSeen = at;
+                    if (Inconsistency(path + member.Name + "/", member.Value, inTheEnd) is { } inside)
                     {
                         return inside;
                     }
                 }
 
-                return null;
+                var present = partial.EnumerateObject().Select(member => member.Name).ToHashSet(StringComparer.Ordinal);
+                var missing = finalOrder.Where(name => !present.Contains(name)).ToList();
+                return missing.Count == 0 ? null : $"{path}: the members {string.Join(",", missing)} are in the end and not now";
             case JsonValueKind.Array:
                 // An array that is not all found ends in the marker for the element it could not find, which may be past the last there is.
                 var now = partial.GetArrayLength();

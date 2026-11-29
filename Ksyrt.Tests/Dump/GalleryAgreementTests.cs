@@ -15,10 +15,9 @@ namespace Ksyrt.Tests.Dump;
 /// <c>ksdump</c> stopped in the middle of (it raises at its first error and prints nothing complete) is
 /// met by Ksyrt reporting an error somewhere in its dump.
 ///
-/// <para>The reference dumps need the compiler's GPL tools, which run only in the container of
-/// <c>tools/gallery-reference</c>; until they are committed these tests are skipped, and the shape
-/// <see cref="KsDump"/> writes is the one ksdump's documentation and source describe, not yet checked
-/// against its output.</para>
+/// <para>The reference dumps come from the compiler's GPL tools, which run only in the container of
+/// <c>tools/gallery-reference</c> (<c>make-references.sh</c>); only their output is committed. What
+/// <see cref="KsDump"/> writes is ksdump's shape, member for member.</para>
 /// </summary>
 public class GalleryAgreementTests
 {

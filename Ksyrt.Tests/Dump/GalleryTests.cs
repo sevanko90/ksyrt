@@ -14,15 +14,12 @@ namespace Ksyrt.Tests.Dump;
 public class GalleryTests
 {
     /// <summary>
-    /// What a sample's dump may hold that is an error, by sample: the places Ksyrt is known not to read, each with why. A sample
-    /// is valid, so any other error is a bug in Ksyrt (or in the sample).
+    /// Whether a sample's dump may hold an error: the reference compiler stopped at one (it left an <c>.error.txt</c>), or
+    /// <c>differences.txt</c> lists a place Ksyrt does not read. A sample is valid, so any other error is a bug in Ksyrt.
     /// </summary>
-    private static readonly Dictionary<string, string> KnownErrors = new(StringComparer.Ordinal)
-    {
-        ["elf/sample.elf"] = "UnsupportedFeature: flags_obj is an instance with no 'pos', read wherever the stream was left",
-        ["mach_o/sample.macho"] = "UnsupportedFeature: an instance with no 'pos', read wherever the stream was left",
-        ["sqlite3/sample.db"] = "ExpressionError: as_str of an integer column sizes itself by len_content, which has no value for one (the format's own flaw: ksdump stops there)",
-    };
+    private static bool MayHoldAnError(GallerySample sample)
+        => File.Exists(sample.ReferencePath.Replace(".json", ".error.txt", StringComparison.Ordinal))
+           || File.ReadLines(Path.Combine(GalleryFormats.Root, "differences.txt")).Any(line => line.StartsWith(sample + " ", StringComparison.Ordinal));
 
     [Fact]
     public void TheGalleryIsThere() => Assert.Equal(14, GalleryFormats.Samples.Count);
@@ -57,7 +54,7 @@ public class GalleryTests
         Assert.Equal(JsonValueKind.Object, parsed.RootElement.ValueKind);
         Assert.DoesNotContain("<pending>", text, StringComparison.Ordinal);
         Assert.DoesNotContain("<incomplete>", text, StringComparison.Ordinal);
-        if (!KnownErrors.ContainsKey(sample.ToString()))
+        if (!MayHoldAnError(sample))
         {
             Assert.DoesNotContain("<error>", text, StringComparison.Ordinal);
         }

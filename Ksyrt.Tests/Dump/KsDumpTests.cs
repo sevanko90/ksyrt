@@ -42,7 +42,7 @@ public class KsDumpTests
               at_end: {pos: 3, type: u1}
             """;
 
-        Assert.Equal("""{"b":7,"a":513,"twice":14,"at_end":9}""", Dump(Ksy, [7, 1, 2, 9]));
+        Assert.Equal("""{"a":513,"at_end":9,"b":7,"twice":14}""", Dump(Ksy, [7, 1, 2, 9]));
     }
 
     [Fact]
@@ -59,7 +59,7 @@ public class KsDumpTests
                   - {id: x, type: u1}
             """;
 
-        Assert.Equal("""{"n":2,"items":[{"x":5},{"x":6}]}""", Dump(Ksy, [2, 5, 6]));
+        Assert.Equal("""{"items":[{"x":5},{"x":6}],"n":2}""", Dump(Ksy, [2, 5, 6]));
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class KsDumpTests
                 1: cat
             """;
 
-        Assert.Equal("""{"known":"cat","unknown":9}""", Dump(Ksy, [1, 9]));
+        Assert.Equal("""{"known":"animal_cat","unknown":9}""", Dump(Ksy, [1, 9]));
     }
 
     [Fact]
@@ -90,19 +90,39 @@ public class KsDumpTests
               - {id: raw, size: 2}
             """;
 
-        Assert.Equal("""{"s":"hi","flag":true,"pad":1,"raw":[1,255]}""", Dump(Ksy, [(byte)'h', (byte)'i', 0x81, 1, 255]));
+        Assert.Equal("""{"flag":true,"pad":1,"raw":"01 FF","s":"hi"}""", Dump(Ksy, [(byte)'h', (byte)'i', 0x81, 1, 255]));
     }
 
     [Fact]
-    public void Bytes_CanBeHexadecimal()
+    public void Bytes_AreUpperCaseHexadecimalPairs_AndNoBytesIsEmpty()
     {
         const string Ksy = "meta: {id: t}\nseq:\n  - {id: raw, size: 3}\n";
 
-        Assert.Equal("""{"raw":"01ff10"}""", Dump(Ksy, [1, 255, 16], new KsDumpOptions { Bytes = KsDumpBytes.Hexadecimal }));
+        Assert.Equal("""{"raw":"01 FF 10"}""", Dump(Ksy, [1, 255, 16]));
     }
 
     [Fact]
-    public void ANodeWithNoValue_IsNull()
+    public void NoBytes_IsAnEmptyString_AndANodeNoSwitchCaseMatches_IsNullInAnArray()
+    {
+        const string Ksy = """
+            meta: {id: t}
+            seq:
+              - {id: empty, size: 0}
+              - {id: kinds, type: u1, repeat: expr, repeat-expr: 2}
+              - id: values
+                type:
+                  switch-on: kinds[_index]
+                  cases:
+                    1: u1
+                repeat: expr
+                repeat-expr: 2
+            """;
+
+        Assert.Equal("""{"empty":"","kinds":[1,2],"values":[7,null]}""", Dump(Ksy, [1, 2, 7]));
+    }
+
+    [Fact]
+    public void ANodeWithNoValue_IsLeftOutOfItsObject_AndNullInAnArray()
     {
         const string Ksy = """
             meta: {id: t}
@@ -112,7 +132,7 @@ public class KsDumpTests
               - {id: matched, type: u1}
             """;
 
-        Assert.Equal("""{"present":1,"skipped":null,"matched":2}""", Dump(Ksy, [1, 2]));
+        Assert.Equal("""{"matched":2,"present":1}""", Dump(Ksy, [1, 2]));
     }
 
     [Fact]
@@ -145,8 +165,7 @@ public class KsDumpTests
 
         var dumped = Dump(Ksy, [9, 9, 7]);
 
-        Assert.StartsWith("""{"magic":"<error> ValidationNotEqualError""", dumped);
-        Assert.EndsWith(""","after":7}""", dumped);
+        Assert.StartsWith("""{"after":7,"magic":"<error> ValidationNotEqualError""", dumped);
     }
 
     [Fact]
@@ -180,7 +199,7 @@ public class KsDumpTests
 
         var dumped = Dump(tree.Root.Budgeted(budget), new KsDumpOptions { PendingMarker = "..." });
 
-        Assert.StartsWith("""{"items":[{"len":0,"body":[]},""", dumped);
+        Assert.StartsWith("""{"items":[{"body":"","len":0},""", dumped);
         Assert.EndsWith(""","..."]}""", dumped);
         Assert.True(dumped.Length < 400);
     }
@@ -203,7 +222,7 @@ public class KsDumpTests
         var dumped = Dump(Ksy, [200, 0, 1, 0, 2, 7]);
 
         Assert.Equal(1, dumped.Split("EndOfStreamError").Length - 1);
-        Assert.StartsWith("""{"n":200,"items":[1,2,"<error> EndOfStreamError""", dumped);
+        Assert.StartsWith("""{"items":[1,2,"<error> EndOfStreamError""", dumped);
     }
 
     [Fact]
@@ -214,7 +233,7 @@ public class KsDumpTests
 
         var dumped = Dump(tree.Root.Budgeted(new KsBudget(0, 0)));
 
-        Assert.Equal("""{"n":"<pending>","items":"<pending>"}""", dumped);
+        Assert.Equal("""{"items":"<pending>","n":"<pending>"}""", dumped);
     }
 
     [Fact]
@@ -227,6 +246,6 @@ public class KsDumpTests
 
         var dumped = Dump(tree.Root);
 
-        Assert.Equal("""{"raw":[""".Length + (1 << 20) + ((1 << 20) - 1) + "]}".Length, dumped.Length);
+        Assert.Equal("{\"raw\":\"".Length + (3 * (1 << 20)) - 1 + "\"}".Length, dumped.Length);
     }
 }

@@ -1,6 +1,6 @@
 namespace Ksyrt.Tests.Support;
 
-/// <summary>A test of the gallery's agreement with the reference compiler; skipped, with its reason, while no reference is committed.</summary>
+/// <summary>A test of the gallery's agreement with the reference compiler; skipped, with its reason, if no reference is committed.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class ReferencesTheoryAttribute : TheoryAttribute
 {
@@ -9,7 +9,7 @@ public sealed class ReferencesTheoryAttribute : TheoryAttribute
     {
         if (!HasReferences)
         {
-            this.Skip = "Gallery/reference holds no dump yet: the references are written in Docker by tools/gallery-reference/make-references.sh and have not been (see Gallery/README.md).";
+            this.Skip = "Gallery/reference holds no dump: run tools/gallery-reference (see Gallery/README.md).";
         }
     }
 

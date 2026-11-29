@@ -251,10 +251,11 @@ foreach (var problem in spec.Check())
 }
 ```
 
-`KsDump.Write` writes a node and everything under it as JSON, streamed as it walks: objects with
-their `seq` attributes and then their instances, arrays, enum member names, strings, bytes as arrays
-of numbers, `null` for a node with no value. A node with a budget dumps under it, and what the
-budget stopped, what has not arrived and what failed are written as markers (`KsDumpOptions`).
+`KsDump.Write` writes a node and everything under it as JSON, in the shape of `ksdump --format json`,
+Kaitai's own dumper, streamed as it walks: an object's members (its `seq` attributes, instances and
+parameters) in alphabetical order, a node with no value left out, an enum as `<enum>_<member>`, strings as
+strings, and bytes as one string of upper-case hex pairs (`"4D 5A"`). A node with a budget dumps under it, and
+what the budget stopped, what has not arrived and what failed are written as markers (`KsDumpOptions`).
 
 ```csharp
 using var json = new Utf8JsonWriter(Console.OpenStandardOutput(), new JsonWriterOptions { Indented = true });
@@ -262,9 +263,9 @@ KsDump.Write(tree.Root, json);
 ```
 
 A dump looks at everything, so the objects it reaches are kept as for any other read, and dumping a
-multi-gigabyte input is a decision for the host. The shape is that of `ksdump --format json`,
-Kaitai's own dumper; `Ksyrt.Tests/Gallery` holds the formats and samples it is compared with it over,
-and its README says where that stands.
+multi-gigabyte input is a decision for the host. Bytes become a string three characters a byte, so a
+multi-megabyte blob is a multi-megabyte string. `Ksyrt.Tests/Gallery` holds the formats and samples
+the dump is compared with ksdump's over.
 
 ## What is not supported
 

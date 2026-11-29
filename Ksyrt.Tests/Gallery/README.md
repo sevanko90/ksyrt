@@ -40,11 +40,27 @@ by that script and are data; Ksyrt's tests read them, they are never rebuilt in 
 ## References
 
 `reference/<format>/<sample>.json` is `ksdump --format json` of the sample, written by
-`tools/gallery-reference/make-references.sh` in the container its `Dockerfile` builds (Kaitai's compiler
-and visualizer are GPLv3 and stay in it; only their output is committed). `reference/VERSIONS.txt` names
-the tool versions used. **There are no references yet**: they need Docker, and the agreement test is
-skipped until they are committed (its skip reason says so). Until then the shape `KsDump` writes is
-provisional - see `Dump/GalleryAgreementTests`.
+`tools/gallery-reference/make-references.sh` in the container its `Dockerfile` builds. Kaitai's compiler
+and visualizer are GPLv3 and stay in the container; only their output is committed.
+
+    docker build -t ksyrt-gallery-reference tools/gallery-reference
+    docker run --rm -v "$PWD:/work" ksyrt-gallery-reference
+
+Versions used, pinned in the `Dockerfile` and written by the script to `reference/VERSIONS.txt`:
+
+| Tool | Version |
+| --- | --- |
+| Kaitai Struct compiler (release `.deb`) | 0.11 |
+| `kaitai-struct-visualizer` gem (`ksdump`) | 0.11 |
+| `kaitai-struct` runtime gem | 0.11 |
+| Ruby (image `ruby:3.3-bookworm`) | 3.3.14, digest `sha256:e2bd2e75c5543d79ce392526f3b53ebae08d7004449771fac54d4303ab1ec22d` |
+
+What ksdump does, as the references show it, and `KsDump` does the same: members of an object, `seq`
+attributes, instances and parameters together, in alphabetical order; a node with no value is left out
+of its object; bytes are one string of upper-case hexadecimal pairs separated by spaces; an enum value is
+`<enum>_<member>`; numbers are numbers. ksdump stops at the first exception, which leaves its `.json` empty and
+its complaint in `<sample>.error.txt`: `sqlite3/sample.db` is one (the format's own `as_str` reads `len_content`, which
+is nil for an integer column), and Ksyrt must show an error somewhere in its dump of it.
 
 ## Differences
 
