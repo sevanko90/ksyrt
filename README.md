@@ -15,7 +15,8 @@ Built for inputs of many gigabytes:
 - **Bring your own bytes.** It reads through `IBinaryInput` - a memory-mapped file, an array, a
   download still arriving.
 
-Status: in development. See [docs/plan.md](docs/plan.md).
+Status: first release, 0.1. It reads the language as Kaitai Struct has it up to 0.11 (2.0 is planned),
+with what is left out listed under "What is not supported" below. The plan is [docs/plan.md](docs/plan.md).
 
 ## Quick start: reading values
 
@@ -232,6 +233,72 @@ is there for the UI's next frame. Three rules:
 
 Ksyrt never starts a thread of its own. When heavy work runs, and on which thread, is the host's
 decision.
+
+## Checking a spec, and dumping a tree
+
+`spec.Check()` compiles every attribute of a spec at once and returns what is wrong, each at the
+line and column of the key or expression at fault. Loading a spec stays lazy and cheap, and finds
+only what is wrong with its structure (`spec.Diagnostics`); `Check` finds the errors of types,
+names and values that are otherwise found one attribute at a time when it is first read: a `size`
+that is a string, a type that does not exist, an argument of the wrong type, a case that cannot be
+compared with what the switch is on. It also warns about what Kaitai's compiler does (an encoding
+name that is not written the canonical way). It is what a "validate spec" button calls.
+
+```csharp
+foreach (var problem in spec.Check())
+{
+    Console.WriteLine($"{problem.Position}: {problem.Severity}: {problem.Message}");
+}
+```
+
+`KsDump.Write` writes a node and everything under it as JSON, streamed as it walks: objects with
+their `seq` attributes and then their instances, arrays, enum member names, strings, bytes as arrays
+of numbers, `null` for a node with no value. A node with a budget dumps under it, and what the
+budget stopped, what has not arrived and what failed are written as markers (`KsDumpOptions`).
+
+```csharp
+using var json = new Utf8JsonWriter(Console.OpenStandardOutput(), new JsonWriterOptions { Indented = true });
+KsDump.Write(tree.Root, json);
+```
+
+A dump looks at everything, so the objects it reaches are kept as for any other read, and dumping a
+multi-gigabyte input is a decision for the host. The shape is that of `ksdump --format json`,
+Kaitai's own dumper; `Ksyrt.Tests/Gallery` holds the formats and samples it is compared with it over,
+and its README says where that stands.
+
+## What is not supported
+
+Each of these fails at the node that uses it, and says so (`KsErrorKind.Unsupported`, or a
+`SpecProblem` in `Check`); nothing else is affected.
+
+- **An instance with no `pos`** (and no `io`). Kaitai's parsers read it wherever the stream was left,
+  which depends on what was read before it; Ksyrt's answers do not depend on the order things are
+  read in. Give the instance a `pos`. (The ELF format's `flags_obj` is one.)
+- **Opaque types read by host code.** With `ks-opaque-types: true` an undefined type name is taken
+  from `SpecOptions.OpaqueTypes`, as another spec; one written as .NET code is not supported.
+- **An element that reads the array it is in, as the parser has filled it so far.** In a compiled
+  parser `_parent.items.size`, read from inside an element of `items`, is how many elements came
+  before; in Ksyrt, where an element is read when asked for and in any order, it is the array's whole
+  count. This is the one case of the suite's 320 that does not pass (`debug_array_user_current_excluded`,
+  which needs `ks-debug` to ask).
+- **Kaitai Struct 2.0's language**: a spec in it loads with one diagnostic and is not read.
+- **`process:` on a `contents` attribute**: `contents` is compared with the bytes as they lie in the
+  input, before any processing. This has not been checked against the compiled runtimes.
+
+## Where Ksyrt differs from the compiled runtimes
+
+- **It never throws out of the tree.** An error is on its node, with Kaitai's name for it
+  (`KsError.Code`), and every other node stays readable. Where a compiled parser stops at its first
+  exception, Ksyrt reads on, so a dump of a damaged file shows what the parser could not.
+- **It reads lazily.** A `seq` attribute is read when asked for, so an error past the first one does
+  not hide what comes before it, and an attribute nobody asks about is never read.
+- **`_io.pos` in an instance is defined by the spec**, not by read order: it is where the first `seq`
+  attribute that needs the instance starts, or the end of the `seq`.
+- **Decoding is capped.** A `process:` that decodes to more than `ReadOptions.DecodedMemoryCap`
+  (or more than the ratio guard allows of a small input) fails its node, which a compiled parser
+  would let fill memory.
+- **`Check` is stricter and looser than the compiler in a few places**, listed in
+  `Ksyrt.Tests/Conformance/README.md`; none of them changes how a spec is read.
 
 ## Custom processors
 
