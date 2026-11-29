@@ -115,11 +115,12 @@ public class ExpressionEvaluationTests
             mixed.Evaluate(scope);
         }
 
-        // A real allocation per evaluation shows in every round; a one-off runtime cost on this
-        // thread (a tier-up landing late) shows in one at most. So the steady state is the last round.
+        // A real allocation per evaluation shows in every round; a one-off runtime cost on this thread (a
+        // tier-up or an on-stack replacement landing late, which a loaded machine delays) shows in a few at
+        // most. So the test passes on the first round that allocates nothing, and fails only if none does.
         long sum = 0;
         long allocated = -1;
-        for (var round = 0; round < 3 && allocated != 0; round++)
+        for (var round = 0; round < 20 && allocated != 0; round++)
         {
             var before = GC.GetAllocatedBytesForCurrentThread();
             for (var i = 0; i < 100_000; i++)

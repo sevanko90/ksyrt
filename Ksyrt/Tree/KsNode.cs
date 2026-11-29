@@ -844,10 +844,10 @@ public readonly struct KsNode : IEquatable<KsNode>
         error = null;
         var member = this.MemberOf(owner);
         var plan = member.GetPlan();
-        if (plan.Problem is not null || plan.Unsupported is not null)
+        if (plan.Problem is not null)
         {
             status = KsNodeStatus.Failed;
-            error = plan.Problem ?? plan.Unsupported;
+            error = plan.Problem;
             return;
         }
 

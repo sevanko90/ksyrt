@@ -328,8 +328,7 @@ the dump is compared with ksdump's over.
 
 ## What is not supported
 
-Each of these fails at the node that uses it, and says so (`KsErrorKind.Unsupported`, or a
-`SpecProblem` in `Check`); nothing else is affected.
+Where something is not done, the node or the diagnostic says so, and nothing else is affected.
 
 - **Opaque types read by host code.** With `ks-opaque-types: true` an undefined type name is taken
   from `SpecOptions.OpaqueTypes`, as another spec; one written as .NET code is not supported.

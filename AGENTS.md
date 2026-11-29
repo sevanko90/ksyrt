@@ -142,8 +142,8 @@ and warnings are errors, so a missing one fails the build.
   array's range depending on whether it had been walked, `_io.pos` in an instance depending on
   who asked first (it is where the first `seq` attribute that needs the instance starts, or the
   end of the `seq`) - is defined as a function of the spec instead.
-- **Unsupported is an error on a node.** A `process:`, an import or an opaque type is
-  `AttributePlan.Unsupported` or a `Spec` problem naming the feature; it fails that node's value
+- **Unsupported is an error on a node.** A `process:` nobody registered, an import
+  nobody supplied or an opaque type nobody supplied is a `Spec` or `Decoding` problem naming it; it fails that node's value
   and leaves placing, and so every sibling, alone. Nothing throws out of `Ksyrt.Tree`.
 - **A conformance case that starts passing is listed.** `Ksyrt.Tests/Conformance/passing.txt` is
   the pass list; `KSYRT_UPDATE_CONFORMANCE=1` rewrites it from a run.

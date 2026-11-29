@@ -8,23 +8,15 @@ namespace Ksyrt.Attributes;
 /// <summary>
 /// An attribute compiled: every key read, every expression parsed and type-checked against the
 /// names the attribute can see. Immutable, built once the first time the attribute is needed.
-/// An attribute that cannot be compiled has a <see cref="Problem"/> and nothing else is
-/// trusted; one that uses a feature not yet supported has <see cref="Unsupported"/>, which stops
-/// its value but not the placing of what follows it.
+/// An attribute that cannot be compiled has a <see cref="Problem"/> and nothing else is trusted.
 /// </summary>
 internal sealed class AttributePlan
 {
     /// <summary>Why the attribute cannot be placed at all (an unknown type, a type error); null when it can.</summary>
     public KsError? Problem { get; init; }
 
-    /// <summary>The unsupported feature the attribute uses; null when it uses none.</summary>
-    public KsError? Unsupported { get; init; }
-
     /// <summary><see cref="Problem"/> as the spec's diagnostic, with its kind and where in the file it is; null when there is no problem.</summary>
     public SpecDiagnostic? Diagnostic { get; init; }
-
-    /// <summary><see cref="Unsupported"/> as the spec's diagnostic, at the attribute; null when it uses nothing unsupported.</summary>
-    public SpecDiagnostic? UnsupportedDiagnostic { get; init; }
 
     /// <summary>The <c>if</c> condition; null when there is none.</summary>
     public KsExpression? If { get; init; }

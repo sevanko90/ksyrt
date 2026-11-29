@@ -32,7 +32,7 @@ public class GalleryTests
         var spec = GalleryFormats.Load(format);
 
         Assert.True(spec.Diagnostics.Count == 0, string.Join(Environment.NewLine, spec.Diagnostics));
-        var errors = spec.Check().Where(found => found.Severity == SpecSeverity.Error && found.Problem != SpecProblem.UnsupportedFeature).ToList();
+        var errors = spec.Check().Where(found => found.Severity == SpecSeverity.Error).ToList();
         Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
     }
 

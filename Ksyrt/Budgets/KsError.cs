@@ -15,9 +15,6 @@ public enum KsErrorKind
     /// <summary>An expression of the node failed to evaluate: a division by zero, an index out of range, a failed conversion, a size that is negative.</summary>
     Expression,
 
-    /// <summary>The node uses a feature Ksyrt does not support yet; <see cref="KsError.Message"/> names it.</summary>
-    Unsupported,
-
     /// <summary>The spec itself is wrong where the node is: an unknown type, a type error in an expression, a missing encoding.</summary>
     Spec,
 
@@ -81,8 +78,6 @@ public sealed class KsError
     internal static KsError Expression(string message) => new(KsErrorKind.Expression, "ExpressionError", message);
 
     internal static KsError Spec(string message) => new(KsErrorKind.Spec, "SpecError", message);
-
-    internal static KsError Unsupported(string feature) => new(KsErrorKind.Unsupported, "UnsupportedFeature", $"{feature} is not supported yet.");
 
     internal static KsError Blocked(string attribute, KsError cause)
     {

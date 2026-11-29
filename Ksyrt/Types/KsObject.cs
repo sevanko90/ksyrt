@@ -363,12 +363,6 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             return ValueState.Failed;
         }
 
-        if (plan.Unsupported is not null)
-        {
-            error = plan.Unsupported;
-            return ValueState.Failed;
-        }
-
         if (attribute.IsValueInstance)
         {
             return this.ReadValueInstance(attribute, plan, out value, out error);

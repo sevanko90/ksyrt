@@ -58,7 +58,7 @@ internal static class RepeatAnalysis
     /// <summary>The class of the repeated attribute whose plan is <paramref name="plan"/>.</summary>
     public static RepeatAccess AccessOf(AttributePlan plan)
     {
-        if (plan.Problem is not null || plan.Unsupported is not null || plan.Element is null)
+        if (plan.Problem is not null || plan.Element is null)
         {
             return RepeatAccess.FullParseWalk;
         }
@@ -136,7 +136,7 @@ internal static class RepeatAnalysis
             foreach (var attribute in type.Seq)
             {
                 var plan = attribute.GetPlan();
-                if (plan.Problem is not null || plan.Unsupported is not null || plan.Element is null)
+                if (plan.Problem is not null || plan.Element is null)
                 {
                     return false;
                 }

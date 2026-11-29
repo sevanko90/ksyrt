@@ -86,11 +86,6 @@ internal static class SpecChecker
             found.Add(plan.Diagnostic);
         }
 
-        if (plan.UnsupportedDiagnostic is not null)
-        {
-            found.Add(plan.UnsupportedDiagnostic);
-        }
-
         if (attribute.Source.Map.FindScalar("encoding") is { } encoding)
         {
             CheckEncodingName(encoding, found);

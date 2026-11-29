@@ -28,7 +28,7 @@ public class CompiledSpecTests
             || name is "enum_to_i_class_border_2.ksy" or "cast_to_imported.ksy" or "cast_to_imported2.ksy" or "str_encodings_escaping_to_s.ksy" or "str_encodings_escaping_enc.ksy"
                 or "params_def_array_usertype_imported.ksy" or "params_def_usertype_imported.ksy" or "enum_import_literals.ksy";
         var unexpected = errors
-            .Where(found => found.Problem != SpecProblem.UnsupportedFeature && !excused)
+            .Where(found => !excused)
             .Select(found => found.ToString())
             .ToList();
 

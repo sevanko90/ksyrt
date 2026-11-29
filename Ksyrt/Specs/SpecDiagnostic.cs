@@ -94,7 +94,4 @@ public enum SpecProblem
 
     /// <summary>An attribute named against Kaitai's style guide, such as <c>size_of_foo</c> where it is only ever the size of <c>foo</c>; a warning. Found by <see cref="Types.KsSpecChecks.Check"/>.</summary>
     StyleName,
-
-    /// <summary>A feature Ksyrt does not support yet, used by the attribute the diagnostic is at. Found by <see cref="Types.KsSpecChecks.Check"/>.</summary>
-    UnsupportedFeature,
 }
