@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using Ksyrt.Budgets;
 using Ksyrt.Input;
 using Ksyrt.Specs;
 using Ksyrt.Streams;
@@ -37,6 +38,27 @@ public sealed class KsTree : IDisposable
 
     /// <summary>The top-level object: the type named by the spec's <c>meta/id</c> read at <see cref="Start"/>.</summary>
     public KsNode Root => new(this, this, 0);
+
+    /// <summary>
+    /// Does <paramref name="node"/>'s pending work with no budget, on the calling thread, checking
+    /// <paramref name="stopping"/> at every step: its value for a scalar, its end for an object, its
+    /// count and end for an array - not its descendants. For a background thread; what it works out
+    /// is kept in the tree's memos, so a later budgeted query finds it done. It never blocks: an
+    /// input that has not arrived is <see cref="SettleStatus.Incomplete"/>, and the host decides
+    /// whether to wait. A node of another tree, or <c>default</c>, has nothing to settle.
+    /// </summary>
+    /// <param name="node">The node to finish.</param>
+    /// <param name="stopping">Fires when the host wants the work to end; checked at every step.</param>
+    public SettleStatus Settle(KsNode node, CancellationToken stopping)
+    {
+        if (node.Tree != this || this.IsDisposed)
+        {
+            return SettleStatus.Done;
+        }
+
+        var meter = KsBudget.Stoppable(stopping);
+        return node.Metered(meter).SettleWork();
+    }
 
     internal CompiledSpec Compiled { get; }
 

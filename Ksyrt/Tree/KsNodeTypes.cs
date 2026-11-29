@@ -67,3 +67,16 @@ public readonly record struct KsRange(long Offset, long Length, int BitOffset, l
     /// <summary>Whether the end is known: false for an array whose walk has not reached its end.</summary>
     public bool HasEnd => this.BitLength >= 0;
 }
+
+/// <summary>How <see cref="KsTree.Settle"/> ended.</summary>
+public enum SettleStatus
+{
+    /// <summary>The node's pending work is finished: asking about it again gives its final answer (ready, absent or failed) at no cost.</summary>
+    Done,
+
+    /// <summary>The input has not arrived far enough. Nothing was waited for; the host waits, if it wishes, and calls again.</summary>
+    Incomplete,
+
+    /// <summary>The <c>stopping</c> token fired first. Everything finished before it is kept, nothing half-done is; calling again carries on.</summary>
+    Stopped,
+}

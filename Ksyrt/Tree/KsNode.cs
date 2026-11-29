@@ -435,6 +435,80 @@ public readonly struct KsNode : IEquatable<KsNode>
 
     internal KsBudget? Budget => this.budget;
 
+    /// <summary>This node with <paramref name="meter"/> installed as its budget, which <see cref="Budgeted"/> does not allow for the unlimited one.</summary>
+    internal KsNode Metered(KsBudget meter) => this.tree is null ? default : new KsNode(this.tree, this.holder!, this.position, meter);
+
+    /// <summary>Does the work <see cref="KsTree.Settle"/> promises, under this node's own meter.</summary>
+    internal SettleStatus SettleWork()
+    {
+        using var metered = KsBudget.Install(this.budget);
+        if (this.holder is MissingMember)
+        {
+            return SettleStatus.Done;
+        }
+
+        var kind = this.Kind;
+        ValueState state;
+        if (kind == KsNodeKind.Array)
+        {
+            var array = this.TryGetArray();
+            if (array is null)
+            {
+                return Finished(this.ReadValue().Status);
+            }
+
+            var counted = array.TryGetCount(out _, out _);
+            if (counted == ArrayStatus.Done)
+            {
+                var whole = array.PlaceAll();
+                return whole.State switch
+                {
+                    PlacementState.Incomplete => SettleStatus.Incomplete,
+                    PlacementState.Pending => SettleStatus.Stopped,
+                    _ => SettleStatus.Done,
+                };
+            }
+
+            return counted switch
+            {
+                ArrayStatus.Incomplete => SettleStatus.Incomplete,
+                ArrayStatus.Pending => SettleStatus.Stopped,
+                _ => SettleStatus.Done,
+            };
+        }
+
+        if (kind == KsNodeKind.Object)
+        {
+            var owner = this.TryGetObject();
+            if (owner is null)
+            {
+                return Finished(this.ReadValue().Status);
+            }
+
+            state = owner.PlaceAll().State switch
+            {
+                PlacementState.Incomplete => ValueState.Incomplete,
+                PlacementState.Pending => ValueState.Pending,
+                _ => ValueState.Done,
+            };
+            return state switch
+            {
+                ValueState.Incomplete => SettleStatus.Incomplete,
+                ValueState.Pending => SettleStatus.Stopped,
+                _ => SettleStatus.Done,
+            };
+        }
+
+        return Finished(this.ReadValue().Status);
+    }
+
+    private static SettleStatus Finished(ExpressionStatus status) => status switch
+    {
+        ExpressionStatus.Incomplete => SettleStatus.Incomplete,
+        ExpressionStatus.Pending => SettleStatus.Stopped,
+        _ => SettleStatus.Done,
+    };
+
     internal KsObject? TryGetObject()
     {
         if (this.tree is null || this.tree.IsDisposed)
