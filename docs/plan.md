@@ -8,7 +8,7 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: steps 1 to 7 done - the input contract and `Streams` (the stream value type, every
+Status: steps 1 to 7 and 9 done - the input contract and `Streams` (the stream value type, every
 primitive, byte ranges, encodings), tested against the C# runtime as an oracle; `Specs` (a `.ksy`
 loaded into positioned keys and its structure, diagnostics, specs built in code, the YAML
 writer), with Kaitai's test-suite specs vendored and every one loading clean; and `Expressions`
@@ -29,8 +29,9 @@ supplied by name, `Ksyrt.Storage`), with 319 of the 320 cases passing - the one 
 `ks-debug` case; and complete (`KsySpec.Check()` reporting all 154 of the suite's broken specs'
 errors, the `ksdump`-shaped writer, thirteen gallery formats agreeing with the reference compiler
 but for three listed bugs of the reference, robustness against truncated, corrupted, random and
-arriving inputs, and a release job for `0.1.0`). Next: step 9, the MCP server; step 8, Kaitai Struct 2.0,
-once 2.0 reaches beta.
+arriving inputs, and a release job for `0.1.0`). And step 9, the MCP server
+(`ksyrt-mcp`, a trimmed single-file host for AIs). Next: step 8, Kaitai Struct 2.0, once 2.0
+reaches beta.
 
 ## Why interpret Kaitai
 
@@ -780,6 +781,23 @@ Each step ends with its tests passing and the package usable for what it covers.
    line format, get a value in full, locate an offset, read raw hex. A self-contained, single-file,
    trimmed executable per platform, with a command-line mode for agents without an MCP client.
    Independent of step 8, so it does not wait for it. Designed in "Step 9 in detail" below.
+   **Done**, with what it found:
+   - **Trimming needs nothing from the core.** The YAML loader (`Parser`, no deserializer),
+     imports, `Check`, code-page strings and the SDK's JSON all work in the trimmed binary with no
+     annotation: the `Published` tests run every subcommand, `check` of all 20 gallery specs, a
+     legacy-encoding `str` and one stdio MCP session against it. 13.7 MB on osx-arm64.
+   - **Settling an object is the wrong default.** Settling the root on `open` spent the full 10
+     seconds walking a 2 GB file's repeat that the listing did not need; objects are now listed
+     under the budget and only values and arrays asked for are settled.
+   - **The public tree gives no end for an object or the root** (`KsRange.Length` is -1), so
+     their lines show `@offset` alone, and a `str` node's length is known only by decoding it, so
+     a listing's 64-character cut does not bound the work: a huge string is bounded by the call's
+     budget. Both are candidates for the core's API.
+   - The SDK's package brings only the hosting abstractions, so `Microsoft.Extensions.Hosting` is
+     added (`Host.CreateEmptyApplicationBuilder`, no configuration sources). The SDK is
+     Apache-2.0 with MIT parts; its licence and notices are vendored in `Ksyrt.Mcp/Licenses` and
+     ship with each release.
+   - The subcommands take `--import-dir`, since an absolute import has no other way to resolve.
 
 "Complete" means: every conformance case is either passing or on a written list with a reason,
 the gallery formats agree with the reference compiler, and the laziness tests hold.
@@ -1484,7 +1502,9 @@ png  @0+2048
 installed by reading through `node.Budgeted(budget)`. Before rendering, the call settles the one
 node it was asked about - `KsTree.Settle(node, stopping)` with a `CancellationTokenSource` of 10
 seconds - so the node asked for is finished whenever it can be, and only the nodes around it can
-come back pending. A pending node in a listing is the model's cue to ask for that node. Nothing
+come back pending. An object asked for is not settled: its end can mean walking every repeat in
+it, which for the root is the whole file on every `open`, and listing its children needs none of
+that. `locate` settles the root, since finding an offset needs the structure placed up to it. A pending node in a listing is the model's cue to ask for that node. Nothing
 runs between calls: the server is a host with no screen to keep drawing, and the tree's memos keep
 what each call worked out.
 
