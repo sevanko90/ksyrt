@@ -8,7 +8,7 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: steps 1 to 5 done - the input contract and `Streams` (the stream value type, every
+Status: steps 1 to 6 done - the input contract and `Streams` (the stream value type, every
 primitive, byte ranges, encodings), tested against the C# runtime as an oracle; `Specs` (a `.ksy`
 loaded into positioned keys and its structure, diagnostics, specs built in code, the YAML
 writer), with Kaitai's test-suite specs vendored and every one loading clean; and `Expressions`
@@ -22,8 +22,11 @@ conformance runner passing 278 of the suite's 320 cases - the rest wait on `proc
 imports (16), opaque types (2), and one debug-mode case; and the large-file guarantees (a walk
 allocating about 8 bytes an element, checkpoints with recent blocks, each repeat's class from the
 spec, budgets whose pending results are never memoised, `Settle`, a resumable `StructureWalk`,
-`Locate`, index snapshots, and constant look-back carried by the checkpoints). Next: step 6,
-processing, hooks and imports.
+`Locate`, index snapshots, and constant look-back carried by the checkpoints); and processing,
+imports and opaque types (`process:` through decoding views and buffered decodes with a cap, a
+ratio guard and spills, custom processors, imports through a host resolver, opaque types as specs
+supplied by name, `Ksyrt.Storage`), with 319 of the 320 cases passing - the one left is a
+`ks-debug` case. Next: step 7, complete.
 
 ## Why interpret Kaitai
 
@@ -476,6 +479,7 @@ them:
 | a `MappedInputSource` | host | host - it is the input, so the first row applies |
 | the tree, from `spec.Open(input, options)` | host | host - the tree is `IDisposable` |
 | each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when the tree is disposed, or when decoding into it fails or is stopped |
+| a decoded buffer's chunks | Ksyrt, rented from the array pool | nobody, once sealed - the memo owns them for life and they never return to the pool, since a byte value may still read them |
 | `tree.Walk` (`StructureWalk`) | Ksyrt, with the tree | nobody - it holds nothing of its own; the host stops driving it before disposing the tree |
 | an index snapshot | Ksyrt, from `tree.DetachIndex()` | nobody - immutable data the host keeps as long as it likes |
 
@@ -692,6 +696,40 @@ Each step ends with its tests passing and the package usable for what it covers.
    `LanguageSource` (always V1 until step 8), and a spec in 2.0's enum syntax (or declaring
    `ks-version: 2` or above) loads with one clear diagnostic - "Kaitai Struct 2.0 specs are not
    supported yet" - rather than unknown-key errors. Designed in "Step 6 in detail" below.
+   **Done**, with what it found:
+   - **The walk profile**: about 680 ns a ZIP-directory-shaped entry of 20 attributes, about 34 ns
+     an attribute in placing (copies of the 40-byte `Placement`, which holds a reference and so
+     pays a write barrier, the budget's thread-static, a try/finally) and a quarter of the time in
+     `size: name_length`-style expressions reading a primitive through the general path. Three
+     clean savings were taken (about 5%); a fast path for a bare-name `size` and a restructured
+     `Placement` were not, as neither leaves the code cleaner.
+   - **Only Ksyrt's own transforms are views.** A host's code may throw, and an input has no way
+     to say so - a view failing part-way served bytes before the failure and none after, and a
+     byte value over it threw out of the tree API. So a host `IKsByteTransform` is decoded into a
+     buffer like a decoder (pending under a budget, capped, its exceptions an error on its node);
+     what it buys a host is the simpler interface. A view charges no bytes for the block it
+     decodes: a 64 KB block is bounded work, and the reads through it are charged as any read.
+   - `rol`/`ror` amounts are taken modulo 8 (the C# runtime refuses above 7). `process:` arguments
+     see `_io.pos` just past the raw bytes, as the `dynarg` cases require. `KsErrorKind.Decoding`
+     covers corrupt, capped, bombed and host-thrown decodes. `ISpillStore.Open` returns null to
+     decline. A processed attribute's own `Status` reads its value, so a zlib node is pending
+     under a budget: a host drawing rows budgets its status queries.
+   - `KsNode.DecodedFrom` is the node itself for any processed attribute - its own `Range` is its
+     raw bytes, its contents count in the decoded bytes - and otherwise the processed attribute
+     whose decoded stream the node's stream is, which also covers `io: _parent.x._io` instances.
+   - **Imports**: without a resolver a spec with imports is one `ImportNotFound` per import, so the
+     corpus tests load through one. An import whose text is the spec being loaded is that spec,
+     which is how a circular import back to the root keeps one type identity. `_parent` and
+     `_root` follow Kaitai's generated code across specs: an object of another spec's type has no
+     `_parent`, and its `_root` is itself if it is that spec's top-level type, otherwise null. A
+     missing `_parent` is now null, not a failure. `spec.Imports` is the transitive closure in
+     identity order, searched after local names. `meta_high_ks_version` is now a structural
+     `UnsupportedLanguage` error, and the three `formats_err` import-parameter cases wait for
+     argument-type checks against imported parameters.
+   - The vendored `vlq_base128_le.ksy` is reproduced, not copied, and credited so.
+   - A tree keeps its spill buffers in an immutable list closed by `Dispose`, so a `Settle` that
+     publishes after disposal disposes its own, and a tree that never spills allocates nothing
+     for it (a queue cost about 1 KB an open).
 7. **Complete.** The `ksdump`-shaped JSON writer, the gallery agreement tests, robustness tests,
    benchmarks, the README's list of what is unsupported and where Ksyrt differs, the README's
    usage example (below), a first package release.
