@@ -4,6 +4,18 @@ All notable changes to Ksyrt are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Ksyrt follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`ksyrt-mcp`**: a Model Context Protocol server over stdio that lets an AI open a file with a `.ksy` spec
+  and ask about its structure in compact text, a line a node: `open` (with a spec file or spec text, which
+  tells a model everything wrong with a spec it wrote), `list`, `get`, `locate`, `hex` and `close`. It is a host of
+  Ksyrt like Argonaut: it keeps trees open between calls, so what one call works out is kept for the next, and every call is
+  budgeted. `--root` restricts where files may be read from. The same queries run from the command line
+  (`ksyrt-mcp list|get|locate|hex|check`). Published as a self-contained, single-file, trimmed binary for
+  win-x64, linux-x64, osx-arm64, linux-arm64 and win-arm64, attached to each release. See "Use it from an AI" in the README.
+
 ## [0.1.0] - 2026-11-29
 
 The first release: a Kaitai Struct runtime for .NET that reads a format by interpreting its `.ksy`

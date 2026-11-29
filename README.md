@@ -329,6 +329,55 @@ multi-gigabyte input is a decision for the host. Bytes become a string three cha
 multi-megabyte blob is a multi-megabyte string. `Ksyrt.Tests/Gallery` holds the formats and samples
 the dump is compared with ksdump's over.
 
+## Use it from an AI
+
+`ksyrt-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server built on Ksyrt: an AI
+opens a file with a `.ksy` spec and asks about its structure in compact text. It keeps the file open between
+questions, so a deep structure is worked out once, and every question has a budget, so a huge file answers
+rather than hangs. It is a single self-contained file, with no .NET to install.
+
+Download `ksyrt-mcp-<version>-<rid>` from the [releases](https://github.com/sevanko90/ksyrt/releases) (`win-x64`,
+`linux-x64`, `osx-arm64`, `linux-arm64`, `win-arm64`; the last two are built but not tested in CI), make it
+executable, and add it to your client. On macOS an unsigned download needs
+`xattr -d com.apple.quarantine ksyrt-mcp-0.1.0-osx-arm64` first. Give it a `--root`, so the model can read only
+what is under it (without one, any file the process can read is allowed, and it says so on stderr):
+
+```sh
+claude mcp add ksyrt -- /path/to/ksyrt-mcp --root ~/data
+```
+
+```json
+{ "mcpServers": { "ksyrt": { "command": "/path/to/ksyrt-mcp", "args": ["--root", "/home/me/data"] } } }
+```
+
+| Tool | What it does |
+|---|---|
+| `open(file, spec_file?, spec_text?, import_dirs?)` | Opens the file with a spec given as a path or as text, and returns a handle (`t1`, ...), the spec's problems and the root. A spec with errors still opens, so a model can write a spec for an unknown format, open it, read what fails, and fix it. |
+| `list(handle, path?, depth?, skip?, take?)` | A node and what is under it; an array's elements are windowed. |
+| `get(handle, path, max_bytes?)` | One node in full: its `doc`, its whole value, its error and cause. |
+| `locate(handle, offset)` | The nodes holding a byte, outermost first. |
+| `hex(handle, offset, length?)` | Raw bytes, for what the spec does not cover. |
+| `close(handle)` | Releases the handle; at most 16 stay open, the least recently used closed first. |
+
+A node is a line: name, type, `@offset+length`, then `= value`; a node with no value says `absent`, `pending`
+(the call's budget ran out: ask for that node itself), `incomplete`, or `! Code: message`. Paths are written
+`header.entries[3].name` or `/header/entries/3/name`.
+
+```
+png  @0
+  magic  bytes  @0+8  = 89 50 4E 47 0D 0A 1A 0A
+  ihdr  ihdr_chunk  @16+13
+    color_type  enum color_type  @25+1  = 2 (truecolor)
+  chunks  chunk[]  @33  count 3  [0..2]
+    [0]  chunk  @33+34
+  body  body_t  @64+1000  ! ValidationNotEqualError: ...
+```
+
+For an agent with a shell and no MCP client, the same answers come from the command line:
+`ksyrt-mcp list <file> <spec> [path] [--depth n] [--skip n] [--take n]`, `get <file> <spec> <path>`,
+`locate <file> <spec> <offset>`, `hex <file> <offset> [length]` and `check <spec>`, each with
+`--import-dir <dir>` where the spec imports others.
+
 ## What is not supported
 
 Where something is not done, the node or the diagnostic says so, and nothing else is affected.
