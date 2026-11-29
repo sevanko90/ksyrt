@@ -17,7 +17,10 @@ Built for inputs of many gigabytes:
 
 Status: in development. See [docs/plan.md](docs/plan.md).
 
-## Quick start
+## Quick start: reading values
+
+Pull values out of a file by name, as you would with a JSON parser.
+
 
 A format: a one-byte version, a 24-bit length, then that many bytes of data.
 
@@ -60,11 +63,175 @@ if (node.Status == KsNodeStatus.Failed)
 - **You dispose what you open**: the tree, then the input.
 - **Nothing throws out of the tree.** A value that cannot be read is an error on its node, and the
   rest of the tree stays readable.
-- **For a UI**, read through `node.Budgeted(budget)`: a query that would do more work than the
-  budget allows comes back pending, and `tree.Settle(node, stopping)` finishes it on a background
-  thread.
+
+### Nested and repeated structures
+
+An archive: a magic number, a count, then that many entries, each a name and a body.
+
+```yaml
+meta:
+  id: archive
+  endian: le
+  encoding: UTF-8
+seq:
+  - id: magic
+    contents: ARC1
+  - id: num_files
+    type: u2
+  - id: files
+    type: file_entry
+    repeat: expr
+    repeat-expr: num_files
+types:
+  file_entry:
+    seq:
+      - id: name_len
+        type: u1
+      - id: name
+        type: str
+        size: name_len
+      - id: body_size
+        type: u4
+      - id: body
+        size: body_size
+```
+
+```csharp
+var spec = KsySpec.Load(File.ReadAllText("archive.ksy"));
+using var file = new MappedInputSource("files.arc");
+using var tree = spec.Open(file);
+
+foreach (var entry in tree.Root["files"].Children)
+{
+    Console.WriteLine($"{entry["name"].AsString()}: {entry["body_size"].AsInteger()} bytes");
+}
+
+// Or go straight to one. Finding entry 500 reads the lengths of the entries before it, never their bodies.
+string? name = tree.Root["files"][500]["name"].AsString();
+```
+
+## Browsing a file in a UI
+
+The other use is asking what a file *is*: showing every node, where it lies in the file, and what
+it holds, while the user scrolls. Every node can describe itself, so a viewer needs no knowledge
+of the format.
+
+```csharp
+var budget = new KsBudget(bytesRead: 1 << 20, steps: 50_000);   // what one frame may spend
+var root = tree.Root.Budgeted(budget);                          // every node reached from it is metered
+
+void Draw(KsNode node, int depth)
+{
+    KsRange range = node.Range;                                 // offset and length in the input, to highlight
+    string shown = node.Status switch
+    {
+        KsNodeStatus.Ready when node.Kind is KsNodeKind.Object or KsNodeKind.Array => "",
+        KsNodeStatus.Ready => node.EnumName ?? node.ReadValue().Result.ToString(),
+        KsNodeStatus.Failed => $"error: {node.Error!.Message}",
+        var other => other.ToString(),                          // Pending, Incomplete or Absent
+    };
+    Console.WriteLine($"{new string(' ', depth * 2)}{node.Name} : {node.TypeText} @{range.Offset} {shown}");
+
+    foreach (var child in node.Children)
+    {
+        Draw(child, depth + 1);
+    }
+}
+
+budget.Refill();                                                // once per frame
+Draw(root, 0);
+```
+
+- **A node describes itself**: `Name`, `Kind` (scalar, string, bytes, object, array),
+  `TypeText`, `Range` (with bit offsets for bit fields), `Doc`, `EnumName`, and `Path`
+  (`/files/3/name`), which stays the same for the life of the tree and works as a row key.
+- **Nothing stalls a frame.** Work past the budget comes back `Pending`, not done and not
+  failed; see "Budgets and threads" below. A node whose bytes have not arrived yet is
+  `Incomplete`, which is not an error either.
+- **Large arrays**: draw only the visible rows, with `node[i]` and `node.ElementsFound`. To make
+  scrolling far into an array of variable-size elements cheap, run
+  `tree.Walk.Advance(byteBudget, stopping)` in the background; it records where elements start as
+  it goes. `node.RepeatAccess` says whether an array can be jumped into by arithmetic or must be
+  walked.
+- **From the caret to a node**: `tree.Locate(offset, budget).Deepest` is the innermost node
+  holding that byte.
 
 The rest is in the API's documentation comments.
+
+## Budgets and threads
+
+**What is a budget?** A `KsBudget` is a meter of work: how many bytes of the input the queries
+through it may read, and how many attributes or array elements they may place. It counts work,
+not time, so the same query under the same budget always stops at the same point.
+
+**Do I need one?** Not to pull values out of a file: a node with no budget runs to completion,
+which is right for small formats, scripts and background threads. You need one on a UI thread
+over a big file. Finding element 9,000,000 of an array whose elements vary in size means placing
+the elements before it, and an unbudgeted query would do all of that before returning.
+
+**What does it apply to?** Everything asked through a budgeted node, the discovery path and the
+specific read alike. That covers finding a child or an element (`["files"][500]` places what it
+has to on the way), `Status`, `Range`, `ReadValue` and the `As...` reads, `TryGetCount`,
+enumerating `Children`, and `Locate`. Reading a value charges the bytes it reads: decoding a
+string charges its length, and `AsBytes()` charges nothing, because it is a range and not a copy.
+A budget belongs to the node, not the call, so budget the root and navigate from it:
+
+```csharp
+var root = tree.Root.Budgeted(budget);
+var row = root["files"][500];                 // metered
+var oops = tree.Root["files"][500];           // not metered: the work is done before you can add a budget
+```
+
+All nodes reached from one `Budgeted` call share that budget. Once it runs out, anything through
+it that still needs work comes back pending at once (what is already worked out is still
+answered), so one expensive row cannot use up the rest of a frame.
+
+**What do I do when something comes back pending?** Show a placeholder, and either:
+
+- **refill and ask again**: `budget.Refill()` once per frame, then ask the same node again. The
+  work done before the stop was kept, so each frame carries on where the last one stopped. The
+  node values you hold stay valid across a refill, because they carry the budget object and not
+  a copy of it. Or
+- **settle it in the background**: `tree.Settle(node, stopping)` does the node's pending work with
+  no budget, checking `stopping` as it goes, and returns `Done`, `Incomplete` (the input has not
+  arrived yet) or `Stopped`. Redraw when it is done:
+
+```csharp
+if (row.Status == KsNodeStatus.Pending)
+{
+    ShowPlaceholder(row);
+    _ = Task.Run(() =>
+    {
+        if (tree.Settle(row, stopping) == SettleStatus.Done)
+        {
+            RequestRedraw();                  // the next frame finds the work done
+        }
+    });
+}
+```
+
+Some work only `Settle` can finish. A `zlib` or custom-processor decode never starts under a
+budget, and a budget too small to place even one element makes no progress however often it is
+refilled.
+
+A pending result is never stored as an answer. Whatever mix of budgets, refills and settles gets
+there, the value you end up with is the one an unbudgeted read gives.
+
+**Threads.** A tree is safe to use from several threads at once, and the pattern above, with the
+UI thread reading under a budget while a background thread settles, is what it is built for. Every
+result is published once and never changed, so the read path takes no locks. Two threads working
+out the same thing can only duplicate the work, never disagree, and what the background finishes
+is there for the UI's next frame. Three rules:
+
+- **A `KsBudget` belongs to one thread.** It is a plain counter, so give each thread its own (or
+  none, as `Settle` uses).
+- **Your `IBinaryInput` must allow concurrent reads.** `MemoryInput` and `MappedInputSource` do.
+- **Use one tree per document**, shared by the UI and the background. Trees over the same document
+  are independent and safe, but each does its own work. To carry the walks of large arrays over
+  to a new tree, pass `tree.DetachIndex()` to it as `ReadOptions.KeptIndex`.
+
+Ksyrt never starts a thread of its own. When heavy work runs, and on which thread, is the host's
+decision.
 
 ## Custom processors
 

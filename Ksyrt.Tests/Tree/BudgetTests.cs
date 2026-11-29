@@ -3,6 +3,7 @@ using Ksyrt.Budgets;
 using Ksyrt.Expressions;
 using Ksyrt.Input;
 using Ksyrt.Tests.Support;
+using Ksyrt.Streams;
 using Ksyrt.Tree;
 
 namespace Ksyrt.Tests.Tree;
@@ -274,5 +275,47 @@ public class NodeIdentityTests
         Assert.NotEqual(waiting, tree.Root["items"][31]["len"]);
         Assert.NotEqual(waiting, tree.Root["items"][30]["body"]);
         Assert.False(waiting.Equals(tree.Root));
+    }
+
+    /// <summary>Six hundred records of a length byte and that many bytes: element 500 is found only by walking.</summary>
+    private const string Walked = "meta: {id: walked}\nseq:\n  - {id: items, type: rec, repeat: expr, repeat-expr: 600}\ntypes:\n  rec:\n    seq:\n      - {id: len, type: u1}\n      - {id: body, size: len}\n";
+
+    private static byte[] WalkedBytes()
+    {
+        var bytes = new byte[1200];
+        for (var i = 0; i < 600; i++)
+        {
+            bytes[i * 2] = 1;
+            bytes[(i * 2) + 1] = (byte)i;
+        }
+
+        return bytes;
+    }
+
+    [Fact]
+    public void SettlingANodeFoundThroughAPendingParent_FinishesIt_WithoutTheBudgetItWasFoundUnder()
+    {
+        using var tree = OpenedSpec.Over(Walked, WalkedBytes());
+        var budget = new KsBudget(1 << 20, 10);
+        var waiting = tree.Root.Budgeted(budget)["items"][500]["body"];
+        Assert.Equal(KsNodeStatus.Pending, waiting.Status);
+        Assert.True(budget.IsSpent);
+
+        Assert.Equal(SettleStatus.Done, tree.Settle(waiting, System.Threading.CancellationToken.None));
+        Assert.Equal(new ByteRange(1001, 1), tree.Root["items"][500]["body"].AsBytes());
+    }
+
+    [Fact]
+    public void ANodeFoundThroughAPendingParent_RebudgetedWithMore_ResolvesUnderTheNewBudget()
+    {
+        using var tree = OpenedSpec.Over(Walked, WalkedBytes());
+        var small = new KsBudget(1 << 20, 10);
+        var waiting = tree.Root.Budgeted(small)["items"][500]["body"];
+        Assert.Equal(KsNodeStatus.Pending, waiting.Status);
+
+        var rebudgeted = waiting.Budgeted(new KsBudget(1 << 20, 100_000));
+
+        Assert.Equal(KsNodeStatus.Ready, rebudgeted.Status);
+        Assert.Equal(waiting, rebudgeted);
     }
 }
