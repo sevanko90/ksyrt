@@ -8,7 +8,7 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: steps 1 to 6 done - the input contract and `Streams` (the stream value type, every
+Status: steps 1 to 7 done - the input contract and `Streams` (the stream value type, every
 primitive, byte ranges, encodings), tested against the C# runtime as an oracle; `Specs` (a `.ksy`
 loaded into positioned keys and its structure, diagnostics, specs built in code, the YAML
 writer), with Kaitai's test-suite specs vendored and every one loading clean; and `Expressions`
@@ -26,7 +26,11 @@ spec, budgets whose pending results are never memoised, `Settle`, a resumable `S
 imports and opaque types (`process:` through decoding views and buffered decodes with a cap, a
 ratio guard and spills, custom processors, imports through a host resolver, opaque types as specs
 supplied by name, `Ksyrt.Storage`), with 319 of the 320 cases passing - the one left is a
-`ks-debug` case. Next: step 7, complete.
+`ks-debug` case; and complete (`KsySpec.Check()` reporting all 154 of the suite's broken specs'
+errors, the `ksdump`-shaped writer, fourteen gallery formats agreeing with the reference compiler
+but for three listed bugs of the reference, robustness against truncated, corrupted, random and
+arriving inputs, and a release job for `0.1.0`). Next: step 8, Kaitai Struct 2.0, once it reaches
+beta.
 
 ## Why interpret Kaitai
 
@@ -736,6 +740,33 @@ Each step ends with its tests passing and the package usable for what it covers.
    with a nested and repeated example), browsing a file in a UI, and custom processors are in already, run by `Tree/ReadmeTests`; the README stays that short, and
    everything else is the API's documentation comments. Left of the example below: the read 1 GB
    into a sparse file through a counting input. Designed in "Step 7 in detail" below.
+   **Done**, with what it found:
+   - **`ksdump`'s real shape** is not what memory suggested: members sorted by name (`seq`,
+     instances and parameters together, `_`-names left out), an absent member omitted (`null` only
+     as an array element), bytes as one string of upper-case hex pairs, an enum as
+     `<enum>_<member>`. `KsDump` writes exactly that and nothing else; sorting buffers each
+     object's members, and a blob becomes a string three characters a byte, which the doc comment
+     says. References are made by compiler 0.11 and visualizer 0.11 in a container pinned by image
+     digest; `ksdump` takes one `-I`, so absolute imports resolve under the formats root.
+   - **Agreement**: ten of the fourteen formats agree outright; ELF and Mach-O agree once an
+     instance with no `pos` is read where `_io.pos` is in an instance (now supported: it is where a
+     compiled parser finds the stream, and a function of the spec); png's three differences and
+     sqlite3's crash are bugs of the reference (Ruby's `to_s` relabelling a byte string in place, and
+     the format's `as_str` reading a nil size), listed in `Gallery/differences.txt`.
+   - **Bugs found**: a type holding itself with `parent: _parent` (ELF's `verdaux_entry`) made its
+     own parent type unknown; a dump of a repeat failing part-way wrote its error twice; random test
+     orders were seeded from `string.GetHashCode`, randomised per process, so a failure could not be
+     reproduced. A 126,000-dump robustness hunt found nothing more.
+   - **`formats_err`**: all 154 error specs give their error at the compiler's line, through
+     `SpecProblem`s added for names, types, arguments, ranges and encodings; where `Check` is looser
+     or stricter than the compiler is listed in `Conformance/README.md`.
+   - Samples are made by one standard-library Python script with fixed inputs, so they rebuild
+     byte for byte without the container. The format library has no `tar`.
+   - The one conformance case left, `debug_array_user_current_excluded`, is a difference of
+     meaning, not of debug data: an element reading its own array's `size` sees the whole count in
+     Ksyrt and the elements read so far in a compiled parser. The README lists it.
+   - An allocation test measured inside tiered compilation's warm-up and flaked under load; it
+     now measures the steady state.
 8. **Kaitai Struct 2.0**, once 2.0 reaches beta (its integer rules are still work in progress in
    the alpha, so building against them earlier would be built twice). `KsLanguage.V2` end to end
    as "Language versions" describes: the enum syntax, the integer typing rules in the checker and

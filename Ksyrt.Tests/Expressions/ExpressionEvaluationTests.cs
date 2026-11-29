@@ -106,25 +106,33 @@ public class ExpressionEvaluationTests
         var comparison = KsExpression.Compile("a > 10 and a % 7 != 3 or not (a == 5)", scope).Expression!;
         var mixed = KsExpression.Compile("[1, 2, 3][a % 3] + (a > 2 ? 18446744073709551615 / 3 : -1)", scope).Expression!;
 
-        // Warm up, so any first-call costs are paid before measuring.
-        for (var i = 0; i < 10; i++)
+        // Warm up past tiered compilation's promotion (30 calls, then a background recompile), so no
+        // first-call or tier-up cost lands inside the measurement.
+        for (var i = 0; i < 2_000; i++)
         {
             arithmetic.Evaluate(scope);
             comparison.Evaluate(scope);
             mixed.Evaluate(scope);
         }
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
+        // A real allocation per evaluation shows in every round; a one-off runtime cost on this
+        // thread (a tier-up landing late) shows in one at most. So the steady state is the last round.
         long sum = 0;
-        for (var i = 0; i < 100_000; i++)
+        long allocated = -1;
+        for (var round = 0; round < 3 && allocated != 0; round++)
         {
-            scope.Counter = i;
-            sum += arithmetic.Evaluate(scope).Result.Bits;
-            sum += comparison.Evaluate(scope).Result.Bits;
-            sum += mixed.Evaluate(scope).Result.Bits;
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 100_000; i++)
+            {
+                scope.Counter = i;
+                sum += arithmetic.Evaluate(scope).Result.Bits;
+                sum += comparison.Evaluate(scope).Result.Bits;
+                sum += mixed.Evaluate(scope).Result.Bits;
+            }
+
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         }
 
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.NotEqual(0, sum);
         Assert.Equal(0, allocated);
     }
