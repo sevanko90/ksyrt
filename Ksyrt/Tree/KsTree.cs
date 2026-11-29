@@ -20,6 +20,7 @@ namespace Ksyrt.Tree;
 public sealed class KsTree : IDisposable
 {
     private int disposed;
+    private StructureWalk? walk;
 
     internal KsTree(CompiledSpec compiled, IBinaryInput input, long start)
     {
@@ -59,6 +60,24 @@ public sealed class KsTree : IDisposable
         var meter = KsBudget.Stoppable(stopping);
         return node.Metered(meter).SettleWork();
     }
+
+    /// <summary>
+    /// The resumable walk of every repeat on the tree's kept spine, in input order; see
+    /// <see cref="StructureWalk"/>. One per tree: the same object every time.
+    /// </summary>
+    public StructureWalk Walk => LazyInitializer.EnsureInitialized(ref this.walk, () => new StructureWalk(this))!;
+
+    /// <summary>
+    /// Which node holds the byte at <paramref name="offset"/>, found top down: the root attribute
+    /// containing it (a few header reads), then the element of a repeat containing it (arithmetic,
+    /// or the walk's checkpoints and a block of steps), then down into that element. Past where the
+    /// walk has reached it walks under <paramref name="budget"/> and comes back
+    /// <see cref="KsLocationStatus.Pending"/> when that runs out, with what it walked kept. A
+    /// positioned instance is somewhere else by definition and is not searched. Never throws.
+    /// </summary>
+    /// <param name="offset">The byte, from the start of the input.</param>
+    /// <param name="budget">What the query may spend; every node of the path carries it. <c>null</c> for no limit.</param>
+    public KsLocation Locate(long offset, KsBudget? budget) => Locator.Locate(this, offset, budget);
 
     internal CompiledSpec Compiled { get; }
 
