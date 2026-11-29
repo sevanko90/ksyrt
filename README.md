@@ -145,12 +145,9 @@ Draw(root, 0);
 - **A node describes itself**: `Name`, `Kind` (scalar, string, bytes, object, array),
   `TypeText`, `Range` (with bit offsets for bit fields), `Doc`, `EnumName`, and `Path`
   (`/files/3/name`), which stays the same for the life of the tree and works as a row key.
-- **Nothing stalls a frame.** Work past the budget comes back `Pending`, and what was done is
-  kept. Finish it off the UI thread and redraw when it is done:
-  `Task.Run(() => tree.Settle(node, stopping))`. A node whose bytes have not arrived yet is
-  `Incomplete`, which is not an error. Budget the root and navigate from it
-  (`tree.Root.Budgeted(budget)["files"][500]`): a node found without a budget has already done its
-  work, unmetered.
+- **Nothing stalls a frame.** Work past the budget comes back `Pending`, not done and not
+  failed; see "Budgets and threads" below. A node whose bytes have not arrived yet is
+  `Incomplete`, which is not an error either.
 - **Large arrays**: draw only the visible rows, with `node[i]` and `node.ElementsFound`. To make
   scrolling far into an array of variable-size elements cheap, run
   `tree.Walk.Advance(byteBudget, stopping)` in the background; it records where elements start as
@@ -160,6 +157,81 @@ Draw(root, 0);
   holding that byte.
 
 The rest is in the API's documentation comments.
+
+## Budgets and threads
+
+**What is a budget?** A `KsBudget` is a meter of work: how many bytes of the input the queries
+through it may read, and how many attributes or array elements they may place. It counts work,
+not time, so the same query under the same budget always stops at the same point.
+
+**Do I need one?** Not to pull values out of a file: a node with no budget runs to completion,
+which is right for small formats, scripts and background threads. You need one on a UI thread
+over a big file. Finding element 9,000,000 of an array whose elements vary in size means placing
+the elements before it, and an unbudgeted query would do all of that before returning.
+
+**What does it apply to?** Everything asked through a budgeted node, the discovery path and the
+specific read alike. That covers finding a child or an element (`["files"][500]` places what it
+has to on the way), `Status`, `Range`, `ReadValue` and the `As...` reads, `TryGetCount`,
+enumerating `Children`, and `Locate`. Reading a value charges the bytes it reads: decoding a
+string charges its length, and `AsBytes()` charges nothing, because it is a range and not a copy.
+A budget belongs to the node, not the call, so budget the root and navigate from it:
+
+```csharp
+var root = tree.Root.Budgeted(budget);
+var row = root["files"][500];                 // metered
+var oops = tree.Root["files"][500];           // not metered: the work is done before you can add a budget
+```
+
+All nodes reached from one `Budgeted` call share that budget. Once it runs out, anything through
+it that still needs work comes back pending at once (what is already worked out is still
+answered), so one expensive row cannot use up the rest of a frame.
+
+**What do I do when something comes back pending?** Show a placeholder, and either:
+
+- **refill and ask again**: `budget.Refill()` once per frame, then ask the same node again. The
+  work done before the stop was kept, so each frame carries on where the last one stopped. The
+  node values you hold stay valid across a refill, because they carry the budget object and not
+  a copy of it. Or
+- **settle it in the background**: `tree.Settle(node, stopping)` does the node's pending work with
+  no budget, checking `stopping` as it goes, and returns `Done`, `Incomplete` (the input has not
+  arrived yet) or `Stopped`. Redraw when it is done:
+
+```csharp
+if (row.Status == KsNodeStatus.Pending)
+{
+    ShowPlaceholder(row);
+    _ = Task.Run(() =>
+    {
+        if (tree.Settle(row, stopping) == SettleStatus.Done)
+        {
+            RequestRedraw();                  // the next frame finds the work done
+        }
+    });
+}
+```
+
+Some work only `Settle` can finish. A `zlib` or custom-processor decode never starts under a
+budget, and a budget too small to place even one element makes no progress however often it is
+refilled.
+
+A pending result is never stored as an answer. Whatever mix of budgets, refills and settles gets
+there, the value you end up with is the one an unbudgeted read gives.
+
+**Threads.** A tree is safe to use from several threads at once, and the pattern above, with the
+UI thread reading under a budget while a background thread settles, is what it is built for. Every
+result is published once and never changed, so the read path takes no locks. Two threads working
+out the same thing can only duplicate the work, never disagree, and what the background finishes
+is there for the UI's next frame. Three rules:
+
+- **A `KsBudget` belongs to one thread.** It is a plain counter, so give each thread its own (or
+  none, as `Settle` uses).
+- **Your `IBinaryInput` must allow concurrent reads.** `MemoryInput` and `MappedInputSource` do.
+- **Use one tree per document**, shared by the UI and the background. Trees over the same document
+  are independent and safe, but each does its own work. To carry the walks of large arrays over
+  to a new tree, pass `tree.DetachIndex()` to it as `ReadOptions.KeptIndex`.
+
+Ksyrt never starts a thread of its own. When heavy work runs, and on which thread, is the host's
+decision.
 
 ## Custom processors
 

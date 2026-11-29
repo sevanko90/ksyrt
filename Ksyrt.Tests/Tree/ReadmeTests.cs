@@ -149,6 +149,48 @@ public class ReadmeTests
     }
 
     [Fact]
+    public void ABudgetRefilledEachFrame_CarriesTheSameNodeOn_ToTheUnbudgetedAnswer()
+    {
+        var spec = KsySpec.Load(Archive);
+        using var tree = spec.Open(new MemoryInput(ArchiveOf(600)));
+        var budget = new KsBudget(bytesRead: 1 << 20, steps: 50);
+        var root = tree.Root.Budgeted(budget);
+        var row = root["files"][500]["name"];
+
+        var frames = 0;
+        while (row.Status == KsNodeStatus.Pending)
+        {
+            Assert.True(++frames < 10_000, "the refills never finished the query");
+            Assert.Equal(KsNodeStatus.Pending, root["files"][550]["name"].Status);   // spent: the rest of the frame is pending too
+            budget.Refill();
+        }
+
+        Assert.True(frames > 1, "the budget never stopped the query");
+        Assert.Equal("f500", row.AsString());
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ASettleOnAnotherThread_FinishesWhatTheUiThreadFoundPending()
+    {
+        var spec = KsySpec.Load(Archive);
+        using var tree = spec.Open(new MemoryInput(ArchiveOf(600)));
+        var budget = new KsBudget(bytesRead: 1 << 20, steps: 10);
+        var row = tree.Root.Budgeted(budget)["files"][599]["name"];
+        Assert.Equal(KsNodeStatus.Pending, row.Status);
+
+        var settled = System.Threading.Tasks.Task.Run(() => tree.Settle(row, CancellationToken.None));
+        for (var i = 0; i < 100; i++)
+        {
+            budget.Refill();
+            _ = tree.Root.Budgeted(budget)["files"][(i * 7) % 600]["name"].Status;     // the UI keeps reading meanwhile
+        }
+
+        Assert.Equal(SettleStatus.Done, await settled);
+        budget.Refill();
+        Assert.Equal("f599", row.AsString());
+    }
+
+    [Fact]
     public void TheCustomProcessor_DecodesWithItsKey_AndAnUnregisteredOneFailsItsNode()
     {
         var spec = KsySpec.Load("meta: {id: t}\nseq:\n  - {id: key, type: u1}\n  - id: body\n    size: 3\n    process: my_cipher(key)\n");
