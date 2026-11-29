@@ -5,12 +5,13 @@
 # For each format in the table below and each sample file of it, writes
 #   Ksyrt.Tests/Gallery/reference/<format>/<sample>.json
 # with `ksdump --format json`, and records the tool versions in Ksyrt.Tests/Gallery/reference/VERSIONS.txt.
+# One -I only: a second one replaces the first. Absolute imports (/common/riff) are found under it.
 # A sample ksdump stops on (it raises at the first error) leaves whatever it printed in the .json and its
 # complaint in <sample>.error.txt; the agreement test compares Ksyrt only up to where the reference ends.
 set -u
 
 gallery=Ksyrt.Tests/Gallery
-formats="$gallery/formats"
+formats="$(pwd)/$gallery/formats"
 samples="$gallery/samples"
 out="$gallery/reference"
 
@@ -29,7 +30,7 @@ while read -r format spec; do
     name=$(basename "$sample")
     mkdir -p "$out/$format"
     echo "$format/$name"
-    ksdump --format json -I "$formats" -I "$formats/$(dirname "$spec")" "$sample" "$formats/$spec" \
+    ksdump --format json -I "$formats" "$sample" "$formats/$spec" \
       > "$out/$format/$name.json" 2> "$out/$format/$name.error.txt"
     [ -s "$out/$format/$name.error.txt" ] || rm -f "$out/$format/$name.error.txt"
   done

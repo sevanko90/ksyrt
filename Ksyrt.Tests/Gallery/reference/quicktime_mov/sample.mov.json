@@ -1,0 +1,63 @@
+{
+  "atoms": {
+    "items": [
+      {
+        "atom_type": "atom_type_ftyp",
+        "body": {
+          "compatible_brands": [
+            "brand_qt"
+          ],
+          "major_brand": "brand_qt",
+          "minor_version": "00 00 02 00"
+        },
+        "len": 12,
+        "len32": 20
+      },
+      {
+        "atom_type": "atom_type_moov",
+        "body": {
+          "items": [
+            {
+              "atom_type": "atom_type_mvhd",
+              "body": {
+                "creation_time": 0,
+                "current_time": 0,
+                "duration": 1200,
+                "flags": "00 00 00",
+                "matrix": "00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00",
+                "modification_time": 0,
+                "next_track_id": 2,
+                "poster_time": 0,
+                "preferred_rate": {
+                  "frac_part": 0,
+                  "int_part": 1
+                },
+                "preferred_volume": {
+                  "frac_part": 0,
+                  "int_part": 1
+                },
+                "preview_duration": 0,
+                "preview_time": 0,
+                "reserved1": "00 00 00 00 00 00 00 00 00 00",
+                "selection_duration": 0,
+                "selection_time": 0,
+                "time_scale": 600,
+                "version": 0
+              },
+              "len": 100,
+              "len32": 108
+            }
+          ]
+        },
+        "len": 108,
+        "len32": 116
+      },
+      {
+        "atom_type": "atom_type_mdat",
+        "body": "00 0B 16 21 2C 37 42 4D 58 63 6E 79 84 8F 9A A5 B0 BB C6 D1 DC E7 F2 FD 08 13 1E 29 34 3F 4A 55 60 6B 76 81 8C 97 A2 AD B8 C3 CE D9 E4 EF FA 05 10 1B 26 31 3C 47 52 5D 68 73 7E 89 94 9F AA B5 C0 CB D6 E1 EC F7 02 0D 18 23 2E 39 44 4F 5A 65 70 7B 86 91 9C A7 B2 BD C8 D3 DE E9 F4 FF 0A 15 20 2B 36 41 4C 57 62 6D 78 83 8E 99 A4 AF BA C5 D0 DB E6 F1 FC 07 12 1D 28 33 3E 49 54 5F 6A 75 80 8B 96 A1 AC B7 C2 CD D8 E3 EE F9 04 0F 1A 25 30 3B 46 51 5C 67 72 7D 88 93 9E A9 B4 BF CA D5 E0 EB F6 01 0C 17 22 2D 38 43 4E 59 64 6F 7A 85 90 9B A6 B1 BC C7 D2 DD E8 F3 FE 09 14 1F 2A 35 40 4B 56 61 6C 77 82 8D 98 A3 AE B9 C4 CF DA E5 F0 FB 06 11 1C 27 32 3D 48 53 5E 69 74 7F 8A 95 A0 AB B6 C1 CC D7 E2 ED F8 03 0E 19 24 2F 3A 45 50 5B 66 71 7C 87 92 9D A8 B3 BE C9 D4 DF EA F5 00 0B 16 21 2C 37 42 4D 58 63 6E 79 84 8F 9A A5 B0 BB C6 D1 DC E7 F2 FD 08 13 1E 29 34 3F 4A 55 60 6B 76 81 8C 97 A2 AD B8 C3 CE D9 E4 EF FA 05 10 1B 26 31 3C 47 52 5D 68 73 7E 89 94 9F AA B5 C0 CB D6 E1 EC F7 02 0D 18 23 2E 39 44 4F 5A 65 70 7B 86 91 9C A7 B2 BD C8 D3 DE E9 F4 FF 0A 15 20 2B 36 41 4C 57 62 6D 78 83 8E 99 A4 AF BA C5 D0 DB E6 F1 FC 07 12 1D 28 33 3E 49 54 5F 6A 75 80 8B 96 A1 AC B7 C2 CD D8 E3 EE F9 04 0F 1A 25 30 3B 46 51 5C 67 72 7D 88 93 9E A9 B4 BF CA D5 E0 EB F6 01 0C 17 22 2D 38 43 4E 59 64 6F 7A 85 90 9B A6 B1 BC C7 D2 DD E8 F3 FE 09 14 1F 2A 35 40 4B 56 61 6C 77 82 8D 98 A3 AE B9 C4 CF DA E5 F0 FB 06 11 1C 27 32 3D 48 53 5E 69 74 7F 8A 95 A0 AB B6 C1 CC D7 E2 ED F8 03 0E 19 24 2F 3A 45 50 5B 66 71 7C 87 92 9D A8 B3 BE C9 D4 DF EA F5",
+        "len": 512,
+        "len32": 520
+      }
+    ]
+  }
+}

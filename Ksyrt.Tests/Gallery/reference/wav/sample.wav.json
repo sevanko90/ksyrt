@@ -1,0 +1,85 @@
+{
+  "chunk": {
+    "data_slot": {
+    },
+    "id": 1179011410,
+    "len": 1670,
+    "pad_byte": ""
+  },
+  "chunk_id": "fourcc_riff",
+  "form_type": "fourcc_wave",
+  "is_form_type_wave": true,
+  "is_riff_chunk": true,
+  "parent_chunk_data": {
+    "form_type": 1163280727,
+    "subchunks_slot": {
+    }
+  },
+  "subchunks": [
+    {
+      "chunk": {
+        "data_slot": {
+        },
+        "id": 544501094,
+        "len": 16,
+        "pad_byte": ""
+      },
+      "chunk_data": {
+        "is_basic_float": false,
+        "is_basic_pcm": true,
+        "is_cb_size_meaningful": false,
+        "is_extensible": false,
+        "n_avg_bytes_per_sec": 16000,
+        "n_block_align": 2,
+        "n_channels": 1,
+        "n_samples_per_sec": 8000,
+        "w_bits_per_sample": 16,
+        "w_format_tag": "w_format_tag_type_pcm"
+      },
+      "chunk_id": "fourcc_fmt"
+    },
+    {
+      "chunk": {
+        "data_slot": {
+        },
+        "id": 1414744396,
+        "len": 26,
+        "pad_byte": ""
+      },
+      "chunk_data": {
+        "form_type": "fourcc_info",
+        "parent_chunk_data": {
+          "form_type": 1330007625,
+          "subchunks_slot": {
+          }
+        },
+        "subchunks": [
+          {
+            "chunk": {
+              "data_slot": {
+              },
+              "id": 1413894985,
+              "len": 14,
+              "pad_byte": ""
+            },
+            "chunk_data": "ksyrt gallery"
+          }
+        ]
+      },
+      "chunk_id": "fourcc_list"
+    },
+    {
+      "chunk": {
+        "data_slot": {
+        },
+        "id": 1635017060,
+        "len": 1600,
+        "pad_byte": ""
+      },
+      "chunk_data": {
+        "data": "20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C 20 D1 78 D3 D0 D5 28 D8 80 DA D8 DC 30 DF 88 E1 E0 E3 38 E6 90 E8 E9 EA 40 ED 98 EF F0 F1 48 F4 A1 F6 F8 F8 51 FB A8 FD 00 00 58 02 B0 04 07 07 5F 09 B8 0B 10 0E 68 10 BF 12 17 15 70 17 C8 19 20 1C 77 1E D0 20 28 23 80 25 D8 27 2F 2A 88 2C"
+      },
+      "chunk_id": "fourcc_data"
+    }
+  ]
+}

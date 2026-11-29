@@ -1,0 +1,53 @@
+{
+  "chunks": [
+    {
+      "body": {
+        "keyword": "Comment",
+        "text": "gallery sample"
+      },
+      "crc": 3083420077,
+      "is_ancillary": true,
+      "is_private": false,
+      "is_safe_to_copy": true,
+      "len": 22,
+      "reserved_bit": false,
+      "type": "tEXt",
+      "type_raw": "tEXt"
+    },
+    {
+      "body": "78 DA 05 C1 05 68 54 01 00 00 D0 EF 76 5D FF DF EF EE CE CB DD 6D 73 A1 53 0C 30 30 30 C0 C0 C0 00 03 03 03 0C 0C 0C 30 30 30 C0 C0 C0 00 03 03 03 0C 0C 0C 30 30 30 C0 C0 C0 00 03 03 03 8C F7 00 00 00 A0 DA 5A 31 12 C9 C5 E3 AD A9 54 6F 10 1C 0E C3 93 31 6C 3E 49 AE 66 98 ED 3C 7F 58 92 CE AB EA 6D C3 78 6E DB 9F 3D 0F 08 B7 AB C1 42 61 2D 1A 2B 27 92 9D D3 99 FE 50 76 34 82 4E C7 89 C5 14 BD 9E E5 76 0B E2 71 59 B9 AC E9 F7 4D EB B5 E3 7E F7 03 20 51 13 A2 C3 51 3B 96 68 48 A6 BB 67 A0 C1 59 64 3C 8A CF 26 A8 E5 34 BB 99 13 F6 8B F2 69 45 BB AE 9B 8F 2D E7 BD EB FF 0E F2 00 58 1B 11 22 F1 20 9E 6A 49 81 BD 40 78 18 8C 4D C2 C8 79 24 B3 8A E1 B7 F1 D2 21 49 3D A7 1A B7 0C FB 99 ED 7D F2 72 FF 72 45 00 0D C5 D4 68 B2 94 C8 74 4A 67 FB 41 E8 28 84 98 86 D3 8B 28 6E 1D 2B EE 12 94 63 B2 7E 49 B3 EE 99 EE 2B 27 F8 E6 17 42 F9 32 40 85 13 56 2C 5D 9F 84 BA 65 90 41 59 7C 1C 4A CD 22 D8 65 B4 B0 89 93 F7 89 DA 29 C5 BC A6 3B 8F 2C FF 9D 9B FF 15 94 E2 85 0A C0 47 52 7E 1C 6C 4E C1 3D 41 6C 28 4C 4E C4 98 B9 24 BF 92 91 B6 F2 EA 41 C9 38 AB DA 37 0D EF A9 9D FB E8 15 FF E6 EA 32 C5 7A 40 89 66 8A 89 6C 5B 1A ED 0B 11 23 11 7A 2A CE 2D A4 C4 B5 AC B2 53 D0 8F CA D6 45 CD BD 6B 06 2F 9D C2 57 BF 5C 9B AF 22 A5 46 C0 8C 41 D5 24 D2 35 83 0F CC 52 63 51 76 26 21 2C A5 E5 8D 9C B6 57 34 4F 2A CE 55 DD 7F 68 E5 DF BA A5 9F 41 25 56 68 20 CB 4D 80 17 87 9B 52 58 0F 90 1C 02 33 13 30 7E 0E 29 AD 60 D4 2D BC 71 40 B2 CF A8 DE 0D 23 F7 C4 2E 7E F0 EA FE E4 EA D3 C5 F6 5C 5D 0B 50 48 A0 1D D3 44 1F 88 1E 81 70 53 70 71 01 A5 AC 61 F5 1D 82 75 44 76 2F 68 C1 1D B3 F0 C2 29 7F F1 AB 35 F9 46 B8 D4 2C 57 3A 00 95 24 DE 25 43 0D C8 B2 63 50 61 06 21 2F A1 B5 0D 9C B9 47 74 4E 28 FE 15 3D FF C0 2A BD 71 2B 3F 82 86 68 A1 89 28 B7 1A D5 B6 FF DA F2 8D C1",
+      "crc": 1453676498,
+      "is_ancillary": false,
+      "is_private": false,
+      "is_safe_to_copy": false,
+      "len": 587,
+      "reserved_bit": false,
+      "type": "IDAT",
+      "type_raw": "IDAT"
+    },
+    {
+      "body": "",
+      "crc": 2923585666,
+      "is_ancillary": false,
+      "is_private": false,
+      "is_safe_to_copy": false,
+      "len": 0,
+      "reserved_bit": false,
+      "type": "IEND",
+      "type_raw": "IEND"
+    }
+  ],
+  "ihdr": {
+    "bit_depth": 8,
+    "color_type": "color_type_truecolor",
+    "compression_method": "compression_methods_zlib",
+    "filter_method": "filter_method_base",
+    "height": 12,
+    "interlace_method": "interlace_method_none",
+    "width": 16
+  },
+  "ihdr_crc": 3833965270,
+  "ihdr_len": 13,
+  "ihdr_type": "49 48 44 52",
+  "magic": "89 50 4E 47 0D 0A 1A 0A"
+}

@@ -9,10 +9,11 @@
 #   docker run --rm -v "$PWD:/work" ksyrt-gallery-reference
 #
 # The versions used are written beside each reference (Ksyrt.Tests/Gallery/reference/VERSIONS.txt).
-FROM ruby:3.3-bookworm
+FROM ruby:3.3-bookworm@sha256:e2bd2e75c5543d79ce392526f3b53ebae08d7004449771fac54d4303ab1ec22d
 
 ARG KAITAI_COMPILER_VERSION=0.11
-ARG VISUALIZER_VERSION=0.8
+ARG VISUALIZER_VERSION=0.11
+ARG KAITAI_RUNTIME_VERSION=0.11
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl default-jre-headless python3 \
@@ -25,7 +26,7 @@ RUN curl -fsSL -o /tmp/ksc.deb \
 
 # ksdump comes with the visualizer gem, and needs the Ruby runtime for the formats it compiles.
 RUN gem install kaitai-struct-visualizer -v "${VISUALIZER_VERSION}" --no-document \
- && gem install kaitai-struct --no-document
+ && gem install kaitai-struct -v "${KAITAI_RUNTIME_VERSION}" --no-document
 
 WORKDIR /work
 COPY make-references.sh /usr/local/bin/make-references.sh

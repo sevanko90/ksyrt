@@ -1,0 +1,106 @@
+{
+  "blocks": [
+    {
+      "block_type": "block_type_extension",
+      "body": {
+        "body": {
+          "block_size": "04",
+          "delay_time": 10,
+          "flags": 0,
+          "terminator": "00",
+          "transparent_color_flag": false,
+          "transparent_idx": 0,
+          "user_input_flag": false
+        },
+        "label": "extension_label_graphic_control"
+      }
+    },
+    {
+      "block_type": "block_type_extension",
+      "body": {
+        "body": {
+          "entries": [
+            {
+              "bytes": "68 65 6C 6C 6F",
+              "len_bytes": 5
+            },
+            {
+              "bytes": "",
+              "len_bytes": 0
+            }
+          ]
+        },
+        "label": "extension_label_comment"
+      }
+    },
+    {
+      "block_type": "block_type_local_image_descriptor",
+      "body": {
+        "color_table_size": 2,
+        "flags": 0,
+        "has_color_table": false,
+        "has_interlace": false,
+        "has_sorted_color_table": false,
+        "height": 8,
+        "image_data": {
+          "lzw_min_code_size": 2,
+          "subblocks": {
+            "entries": [
+              {
+                "bytes": "84 1F 35 16 07",
+                "len_bytes": 5
+              },
+              {
+                "bytes": "",
+                "len_bytes": 0
+              }
+            ]
+          }
+        },
+        "left": 0,
+        "top": 0,
+        "width": 8
+      }
+    },
+    {
+      "block_type": "block_type_end_of_file"
+    }
+  ],
+  "global_color_table": {
+    "entries": [
+      {
+        "blue": 0,
+        "green": 0,
+        "red": 0
+      },
+      {
+        "blue": 0,
+        "green": 0,
+        "red": 255
+      },
+      {
+        "blue": 0,
+        "green": 255,
+        "red": 0
+      },
+      {
+        "blue": 255,
+        "green": 0,
+        "red": 0
+      }
+    ]
+  },
+  "hdr": {
+    "magic": "47 49 46",
+    "version": "89a"
+  },
+  "logical_screen_descriptor": {
+    "bg_color_index": 0,
+    "color_table_size": 4,
+    "flags": 241,
+    "has_color_table": true,
+    "pixel_aspect_ratio": 0,
+    "screen_height": 8,
+    "screen_width": 8
+  }
+}

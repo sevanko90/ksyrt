@@ -1,0 +1,3 @@
+kaitai-struct-compiler: kaitai-struct-compiler 0.11
+kaitai-struct-visualizer: kaitai-struct-visualizer (0.11)
+ruby: ruby 3.3.14 (2026-11-19 revision f4c37f481b) [aarch64-linux]

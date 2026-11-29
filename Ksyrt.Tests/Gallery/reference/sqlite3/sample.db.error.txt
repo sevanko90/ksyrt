@@ -1,0 +1,25 @@
+/usr/local/bundle/gems/kaitai-struct-0.11/lib/kaitai/struct/struct.rb:365:in `read_bytes': no implicit conversion from nil to integer (TypeError)
+
+      raise TypeError.new('no implicit conversion from nil to integer')
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+	from /tmp/d20261129-1039-t6t2pp/sqlite3.rb:372:in `_read'
+	from /tmp/d20261129-1039-t6t2pp/sqlite3.rb:263:in `block in _read'
+	from <internal:numeric>:237:in `times'
+	from /tmp/d20261129-1039-t6t2pp/sqlite3.rb:259:in `_read'
+	from /tmp/d20261129-1039-t6t2pp/sqlite3.rb:324:in `_read'
+	from /tmp/d20261129-1039-t6t2pp/sqlite3.rb:407:in `body'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:32:in `block in obj_to_h'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:28:in `each'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:28:in `obj_to_h'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:21:in `block in obj_to_h'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:21:in `map'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:21:in `obj_to_h'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:33:in `block in obj_to_h'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:28:in `each'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:28:in `obj_to_h'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:33:in `block in obj_to_h'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:28:in `each'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/lib/kaitai/struct/visualizer/obj_to_h.rb:28:in `obj_to_h'
+	from /usr/local/bundle/gems/kaitai-struct-visualizer-0.11/bin/ksdump:79:in `<top (required)>'
+	from /usr/local/bundle/bin/ksdump:25:in `load'
+	from /usr/local/bundle/bin/ksdump:25:in `<main>'
