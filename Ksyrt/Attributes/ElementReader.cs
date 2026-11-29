@@ -88,9 +88,9 @@ internal static class ElementReader
         if (element.Switch is { } choice)
         {
             var stopped = ChooseShape(choice, context!, startBits, out shape);
-            if (stopped is not null)
+            if (stopped is { } stoppedPlacement)
             {
-                return stopped;
+                return stoppedPlacement;
             }
 
             if (shape is null)
@@ -120,7 +120,7 @@ internal static class ElementReader
     }
 
     /// <summary>Reads the value of an element that has been placed, and checks it against the attribute's <c>valid</c>.</summary>
-    public static ValueState ReadValidated(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, Placement placement, EvaluationContext? context, IChildCache children, long index, out KsValue value, out KsError? error)
+    public static ValueState ReadValidated(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, in Placement placement, EvaluationContext? context, IChildCache children, long index, out KsValue value, out KsError? error)
     {
         context?.Index = index >= 0 && plan.Repeat != RepeatKind.None ? index : -1;
         var state = Read(owner, plan, element, io, placement, context, children, index, out value, out error);
@@ -150,7 +150,7 @@ internal static class ElementReader
     }
 
     /// <summary>Reads the value of an element that has been placed.</summary>
-    public static ValueState Read(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, Placement placement, EvaluationContext? context, IChildCache children, long index, out KsValue value, out KsError? error)
+    public static ValueState Read(KsObject owner, AttributePlan plan, ElementPlan element, KsStream io, in Placement placement, EvaluationContext? context, IChildCache children, long index, out KsValue value, out KsError? error)
     {
         value = default;
         error = null;
@@ -363,7 +363,7 @@ internal static class ElementReader
         var child = GetChild(owner, element, shape, io, provisional, context, children, index, out var stop);
         if (child is null)
         {
-            return stop!;
+            return stop!.Value;
         }
 
         var end = child.PlaceAll();
@@ -380,7 +380,7 @@ internal static class ElementReader
     /// stream when the attribute has a size, over the stream itself from where the element starts
     /// when it has not. Null with <paramref name="stopped"/> when its arguments could not be evaluated.
     /// </summary>
-    private static KsObject? GetChild(KsObject owner, ElementPlan element, Shape shape, KsStream io, Placement placement, EvaluationContext context, IChildCache children, long index, out Placement? stopped)
+    private static KsObject? GetChild(KsObject owner, ElementPlan element, Shape shape, KsStream io, in Placement placement, EvaluationContext context, IChildCache children, long index, out Placement? stopped)
     {
         stopped = null;
         var existing = children.FindChild(index);
@@ -421,22 +421,30 @@ internal static class ElementReader
         }
 
         var elementIndex = children.Attribute.GetPlan().Repeat == RepeatKind.None ? -1 : index;
-        KsObject made;
-        if (element.SizeMode == SizeMode.None && element.Terminator < 0)
-        {
-            made = new KsObject(user, owner.Tree, parent, io, placement.StartBits, arguments, owner, children.Attribute, elementIndex);
-        }
-        else
+        var scratch = children is TransientChildren or ScratchMemo;
+        var childIo = io;
+        if (element.SizeMode != SizeMode.None || element.Terminator >= 0)
         {
             var length = ValueLengthOf(element, shape, io.Input, placement);
-            var window = io.Window(new ByteRange(placement.StartBits >> 3, length));
-            made = new KsObject(user, owner.Tree, parent, window, placement.StartBits, arguments, owner, children.Attribute, elementIndex);
+            childIo = io.Window(new ByteRange(placement.StartBits >> 3, length));
         }
 
+        if (scratch)
+        {
+            // A walk moves one object per level from element to element, rather than making one for each.
+            var recycled = children is TransientChildren transient ? transient.Element : ((ScratchMemo)children).Spare;
+            if (recycled is not null && ReferenceEquals(recycled.Definition, user))
+            {
+                recycled.ResetTo(parent, childIo, placement.StartBits, arguments, elementIndex);
+                return children.AddChild(index, recycled);
+            }
+        }
+
+        var made = new KsObject(user, owner.Tree, parent, childIo, placement.StartBits, arguments, owner, children.Attribute, elementIndex, scratch);
         return children.AddChild(index, made);
     }
 
-    private static ValueState ReadInteger(KsObject owner, Shape shape, KsStream io, Placement placement, out KsValue value, out KsError? error)
+    private static ValueState ReadInteger(KsObject owner, Shape shape, KsStream io, in Placement placement, out KsValue value, out KsError? error)
     {
         value = default;
         error = null;
@@ -491,7 +499,7 @@ internal static class ElementReader
         return Finish(status, ref value, ref error, io, placement);
     }
 
-    private static ValueState ReadFloat(KsObject owner, Shape shape, KsStream io, Placement placement, out KsValue value, out KsError? error)
+    private static ValueState ReadFloat(KsObject owner, Shape shape, KsStream io, in Placement placement, out KsValue value, out KsError? error)
     {
         value = default;
         error = null;
@@ -522,7 +530,7 @@ internal static class ElementReader
         return Finish(status, ref value, ref error, io, placement);
     }
 
-    private static ValueState ReadBits(KsObject owner, Shape shape, KsStream io, Placement placement, bool allowBoolean, out KsValue value, out KsError? error)
+    private static ValueState ReadBits(KsObject owner, Shape shape, KsStream io, in Placement placement, bool allowBoolean, out KsValue value, out KsError? error)
     {
         value = default;
         error = null;
@@ -532,7 +540,7 @@ internal static class ElementReader
         return Finish(status, ref value, ref error, io, placement);
     }
 
-    private static ValueState Finish(ReadStatus status, ref KsValue value, ref KsError? error, KsStream io, Placement placement)
+    private static ValueState Finish(ReadStatus status, ref KsValue value, ref KsError? error, KsStream io, in Placement placement)
     {
         switch (status)
         {
@@ -548,7 +556,7 @@ internal static class ElementReader
         }
     }
 
-    private static ValueState ReadBytesOrString(ElementPlan element, Shape shape, KsStream io, Placement placement, out KsValue value, out KsError? error)
+    private static ValueState ReadBytesOrString(ElementPlan element, Shape shape, KsStream io, in Placement placement, out KsValue value, out KsError? error)
     {
         value = default;
         error = null;
@@ -586,7 +594,7 @@ internal static class ElementReader
     /// the terminator, the padding is not stripped first: it would strip the terminator the value is
     /// to include.
     /// </summary>
-    internal static long ValueLengthOf(ElementPlan element, Shape shape, IBinaryInput input, Placement placement)
+    internal static long ValueLengthOf(ElementPlan element, Shape shape, IBinaryInput input, in Placement placement)
     {
         var length = placement.ValueLength;
         if (element.SizeMode == SizeMode.None && element.Contents is null)
@@ -684,7 +692,7 @@ internal static class ElementReader
         return length;
     }
 
-    private static bool ContentsMatch(IBinaryInput input, Placement placement, byte[] expected)
+    private static bool ContentsMatch(IBinaryInput input, in Placement placement, byte[] expected)
     {
         if (placement.EndBits - placement.StartBits != expected.Length * 8L)
         {

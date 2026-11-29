@@ -22,13 +22,16 @@ internal enum PlacementState : byte
 /// <summary>
 /// Where one attribute (or one element of a repeated one) lies in the input, as bit offsets from
 /// the start of the input, and what it needed to find out: immutable, and a pure function of the
-/// bytes and the spec, so it is published once and shared. Placing never reads what an attribute
+/// bytes and the spec, so it is published once and shared (boxed once, by the memo that keeps it:
+/// a placement a walk works out and drops is a struct on the stack, never an allocation). Placing never reads what an attribute
 /// holds - only how long it is - so a placement of a 2 GB blob costs its length field.
 /// </summary>
-internal sealed class Placement
+internal readonly struct Placement
 {
     /// <summary>What placing it gave. Only <see cref="PlacementState.Incomplete"/> is not final.</summary>
     public static readonly Placement NotArrived = new(PlacementState.Incomplete, 0, 0, -1, null, null);
+
+    private readonly object? detail;
 
     private Placement(PlacementState state, long startBits, long endBits, long valueLength, Shape? shape, KsError? error, bool failedInside = false)
     {
@@ -37,8 +40,7 @@ internal sealed class Placement
         this.StartBits = startBits;
         this.EndBits = endBits;
         this.ValueLength = valueLength;
-        this.Shape = shape;
-        this.Error = error;
+        this.detail = (object?)shape ?? error;
     }
 
     /// <summary>What placing it gave.</summary>
@@ -60,7 +62,7 @@ internal sealed class Placement
     public long ValueLength { get; }
 
     /// <summary>What it is read as: the case a switch chose, or the attribute's single shape.</summary>
-    public Shape? Shape { get; }
+    public Shape? Shape => this.detail as Shape;
 
     /// <summary>
     /// For a failed user-type element: whether it failed in its own attributes, so the object exists
@@ -69,7 +71,7 @@ internal sealed class Placement
     public bool FailedInside { get; }
 
     /// <summary>Why it failed, for <see cref="PlacementState.Failed"/>.</summary>
-    public KsError? Error { get; }
+    public KsError? Error => this.detail as KsError;
 
     /// <summary>Where it starts, in bytes: the byte holding its first bit.</summary>
     public long StartByte => this.StartBits >> 3;
