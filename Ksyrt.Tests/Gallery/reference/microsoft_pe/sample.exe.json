@@ -1,0 +1,150 @@
+{
+  "mz": {
+    "data1": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "magic": "4D 5A",
+    "ofs_pe": 128
+  },
+  "pe": {
+    "coff_hdr": {
+      "characteristics": 34,
+      "machine": "machine_type_amd64",
+      "number_of_sections": 2,
+      "number_of_symbols": 0,
+      "pointer_to_symbol_table": 0,
+      "size_of_optional_header": 240,
+      "symbol_name_table_offset": 0,
+      "symbol_name_table_size": 23117,
+      "symbol_table": [
+
+      ],
+      "symbol_table_size": 0,
+      "time_date_stamp": 1593835520
+    },
+    "optional_hdr": {
+      "data_dirs": {
+        "architecture": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "base_relocation_table": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "bound_import": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "certificate_table": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "clr_runtime_header": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "debug": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "delay_import_descriptor": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "exception_table": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "export_table": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "global_ptr": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "iat": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "import_table": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "load_config_table": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "resource_table": {
+          "size": 0,
+          "virtual_address": 0
+        },
+        "tls_table": {
+          "size": 0,
+          "virtual_address": 0
+        }
+      },
+      "std": {
+        "address_of_entry_point": 4096,
+        "base_of_code": 4096,
+        "format": "pe_format_pe32_plus",
+        "major_linker_version": 14,
+        "minor_linker_version": 0,
+        "size_of_code": 512,
+        "size_of_initialized_data": 512,
+        "size_of_uninitialized_data": 0
+      },
+      "windows": {
+        "check_sum": 0,
+        "dll_characteristics": 33120,
+        "file_alignment": 512,
+        "image_base_64": 5368709120,
+        "loader_flags": 0,
+        "major_image_version": 0,
+        "major_operating_system_version": 6,
+        "major_subsystem_version": 6,
+        "minor_image_version": 0,
+        "minor_operating_system_version": 0,
+        "minor_subsystem_version": 0,
+        "number_of_rva_and_sizes": 16,
+        "section_alignment": 4096,
+        "size_of_headers": 512,
+        "size_of_heap_commit_64": 4096,
+        "size_of_heap_reserve_64": 1048576,
+        "size_of_image": 12288,
+        "size_of_stack_commit_64": 4096,
+        "size_of_stack_reserve_64": 1048576,
+        "subsystem": "subsystem_enum_windows_cui",
+        "win32_version_value": 0
+      }
+    },
+    "pe_signature": "50 45 00 00",
+    "sections": [
+      {
+        "body": "48 31 C0 C3 90 90 90 90 90 90 90 90 90 90 90 90 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "characteristics": 1610612768,
+        "name": ".text",
+        "number_of_linenumbers": 0,
+        "number_of_relocations": 0,
+        "pointer_to_linenumbers": 0,
+        "pointer_to_raw_data": 512,
+        "pointer_to_relocations": 0,
+        "size_of_raw_data": 512,
+        "virtual_address": 4096,
+        "virtual_size": 16
+      },
+      {
+        "body": "67 61 6C 6C 65 72 79 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "characteristics": 3221225536,
+        "name": ".data",
+        "number_of_linenumbers": 0,
+        "number_of_relocations": 0,
+        "pointer_to_linenumbers": 0,
+        "pointer_to_raw_data": 1024,
+        "pointer_to_relocations": 0,
+        "size_of_raw_data": 512,
+        "virtual_address": 8192,
+        "virtual_size": 8
+      }
+    ]
+  }
+}

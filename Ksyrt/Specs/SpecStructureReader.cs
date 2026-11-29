@@ -381,6 +381,7 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
     {
         var read = new List<SpecEnumMember>(map.Count);
         var numbers = new HashSet<Int128>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in map.Entries)
         {
             if (!entry.Key.TryGetInteger(out var number))
@@ -416,6 +417,11 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
             {
                 this.Report(SpecProblem.DuplicateName, entry.Key.Position, $"The enum value {entry.Key.Text} repeats an earlier key's number; only the first is kept.");
                 continue;
+            }
+
+            if (!names.Add(member.Id))
+            {
+                this.Report(SpecProblem.DuplicateName, entry.Key.Position, $"The enum member name '{member.Id}' is already used by an earlier value of this enum.");
             }
 
             read.Add(member);
@@ -612,6 +618,12 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
             return null;
         }
 
+        if (IsBelowMinimum(version))
+        {
+            this.Report(SpecProblem.MalformedValue, version.Position, $"The oldest 'ks-version' is 0.6; '{version.Text}' is read by YAML as the number {YamlNumber(version.Text)} (write '0.10' in quotes to mean the version 0.10).");
+            return null;
+        }
+
         var major = version.Text.Split('.')[0];
         if (int.TryParse(major, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) && number >= 2)
         {
@@ -620,6 +632,25 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
 
         return version.Text;
     }
+
+    /// <summary>
+    /// Whether the version is older than 0.6, which Kaitai's compiler refuses. An unquoted
+    /// <c>0.10</c> is a YAML number, 0.1, and so is older than it looks: the compiler reads it
+    /// that way, and so is the only reason to take this key's text as a number.
+    /// </summary>
+    private static bool IsBelowMinimum(SpecScalar version)
+    {
+        var parts = version.Text.Split('.');
+        var text = version.Style == SpecScalarStyle.Plain && parts.Length == 2 ? YamlNumber(version.Text) : version.Text;
+        parts = text.Split('.');
+        return int.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var major)
+            && (major == 0 && (parts.Length < 2 || !int.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minor) || minor < 6));
+    }
+
+    private static string YamlNumber(string text)
+        => double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            ? number.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+            : text;
 
     /// <summary>One to three dot-separated runs of digits.</summary>
     private static bool IsVersion(string text)

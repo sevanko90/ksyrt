@@ -1,0 +1,44 @@
+{
+  "bitmap": {
+  },
+  "dib_info": {
+    "color_mask_alpha": 0,
+    "color_mask_blue": 255,
+    "color_mask_green": 65280,
+    "color_mask_red": 16711680,
+    "header": {
+      "bitmap_info_ext": {
+        "compression": "compressions_rgb",
+        "len_image": 768,
+        "num_colors_important": 0,
+        "num_colors_used": 0,
+        "x_resolution": 2835,
+        "y_resolution": 2835
+      },
+      "bits_per_pixel": 24,
+      "bottom_up": true,
+      "extends_bitmap_info": true,
+      "extends_bitmap_v4": false,
+      "extends_bitmap_v5": false,
+      "extends_os2_2x_bitmap": false,
+      "image_height": 16,
+      "image_height_raw": 16,
+      "image_width": 16,
+      "is_color_mask_here": false,
+      "is_core_header": false,
+      "len_header": 40,
+      "num_planes": 1,
+      "uses_fixed_palette": false
+    },
+    "is_color_mask_given": false,
+    "is_color_mask_here": false,
+    "len_header": 40
+  },
+  "file_hdr": {
+    "file_type": "42 4D",
+    "len_file": 822,
+    "ofs_bitmap": 54,
+    "reserved1": 0,
+    "reserved2": 0
+  }
+}

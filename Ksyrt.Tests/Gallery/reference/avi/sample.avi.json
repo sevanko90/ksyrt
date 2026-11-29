@@ -1,0 +1,114 @@
+{
+  "data": {
+    "entries": [
+      {
+        "block_size": 192,
+        "data": {
+          "data": {
+            "entries": [
+              {
+                "block_size": 56,
+                "data": {
+                  "flags": 16,
+                  "height": 8,
+                  "initial_frames": 0,
+                  "max_bytes_per_sec": 0,
+                  "micro_sec_per_frame": 66667,
+                  "padding_granularity": 0,
+                  "reserved": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+                  "streams": 1,
+                  "suggested_buffer_size": 96,
+                  "total_frames": 4,
+                  "width": 8
+                },
+                "four_cc": "chunk_type_avih"
+              },
+              {
+                "block_size": 116,
+                "data": {
+                  "data": {
+                    "entries": [
+                      {
+                        "block_size": 56,
+                        "data": {
+                          "fcc_handler": 1196444237,
+                          "fcc_type": "stream_type_vids",
+                          "flags": 0,
+                          "frame": {
+                            "bottom": 8,
+                            "left": 0,
+                            "right": 8,
+                            "top": 0
+                          },
+                          "initial_frames": 0,
+                          "language": 0,
+                          "length": 4,
+                          "priority": 0,
+                          "quality": 4294967295,
+                          "rate": 15,
+                          "sample_size": 0,
+                          "scale": 1,
+                          "start": 0,
+                          "suggested_buffer_size": 96
+                        },
+                        "four_cc": "chunk_type_strh"
+                      },
+                      {
+                        "block_size": 40,
+                        "data": "28 00 00 00 08 00 00 00 08 00 00 00 01 00 18 00 4D 4A 50 47 C0 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+                        "four_cc": "chunk_type_strf"
+                      }
+                    ]
+                  },
+                  "list_type": "chunk_type_strl"
+                },
+                "four_cc": "chunk_type_list"
+              }
+            ]
+          },
+          "list_type": "chunk_type_hdrl"
+        },
+        "four_cc": "chunk_type_list"
+      },
+      {
+        "block_size": 420,
+        "data": {
+          "data": {
+            "entries": [
+              {
+                "block_size": 96,
+                "data": "00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D 1E 1F 20 21 22 23 24 25 26 27 28 29 2A 2B 2C 2D 2E 2F 30 31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F",
+                "four_cc": 1667510320
+              },
+              {
+                "block_size": 96,
+                "data": "07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D 1E 1F 20 21 22 23 24 25 26 27 28 29 2A 2B 2C 2D 2E 2F 30 31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 62 63 64 65 66",
+                "four_cc": 1667510320
+              },
+              {
+                "block_size": 96,
+                "data": "0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D 1E 1F 20 21 22 23 24 25 26 27 28 29 2A 2B 2C 2D 2E 2F 30 31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D",
+                "four_cc": 1667510320
+              },
+              {
+                "block_size": 96,
+                "data": "15 16 17 18 19 1A 1B 1C 1D 1E 1F 20 21 22 23 24 25 26 27 28 29 2A 2B 2C 2D 2E 2F 30 31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 5B 5C 5D 5E 5F 60 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74",
+                "four_cc": 1667510320
+              }
+            ]
+          },
+          "list_type": "chunk_type_movi"
+        },
+        "four_cc": "chunk_type_list"
+      },
+      {
+        "block_size": 64,
+        "data": "30 30 64 63 10 00 00 00 04 00 00 00 60 00 00 00 30 30 64 63 10 00 00 00 6C 00 00 00 60 00 00 00 30 30 64 63 10 00 00 00 D4 00 00 00 60 00 00 00 30 30 64 63 10 00 00 00 3C 01 00 00 60 00 00 00",
+        "four_cc": "chunk_type_idx1"
+      }
+    ]
+  },
+  "file_size": 704,
+  "magic1": "52 49 46 46",
+  "magic2": "41 56 49 20"
+}

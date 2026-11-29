@@ -1,0 +1,6 @@
+# Where Ksyrt's dump differs from ksdump's, on purpose or because the reference is wrong: `format/sample path: reason`.
+# A difference not listed fails the agreement test, and so does a listed one that is gone (see Gallery/README.md).
+
+png/sample.png /chunks/0/type_raw: the reference is wrong: the Ruby runtime's `to_s('ASCII')` (the `type` instance, dumped first) relabels the same byte string as text in place, so ksdump shows `type_raw` as text instead of bytes
+png/sample.png /chunks/1/type_raw: the reference is wrong: the Ruby runtime's `to_s('ASCII')` (the `type` instance, dumped first) relabels the same byte string as text in place, so ksdump shows `type_raw` as text instead of bytes
+png/sample.png /chunks/2/type_raw: the reference is wrong: the Ruby runtime's `to_s('ASCII')` (the `type` instance, dumped first) relabels the same byte string as text in place, so ksdump shows `type_raw` as text instead of bytes

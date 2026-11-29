@@ -27,6 +27,20 @@ public sealed record ExpressionDiagnostic(ExpressionProblem Problem, int Offset,
     /// <summary>The diagnostic as <c>offset: message</c>.</summary>
     public override string ToString() => $"{this.Offset}: {this.Message}";
 
+    /// <summary>What a spec's diagnostic calls this kind of problem when it is found in the spec's expression.</summary>
+    internal SpecProblem AsSpecProblem() => this.Problem switch
+    {
+        ExpressionProblem.Syntax or ExpressionProblem.InvalidLiteral => SpecProblem.ExpressionSyntax,
+        ExpressionProblem.InvalidName => SpecProblem.InvalidName,
+        ExpressionProblem.UnknownName or ExpressionProblem.UnknownMember => SpecProblem.UnknownName,
+        ExpressionProblem.WrongArguments => SpecProblem.WrongArguments,
+        ExpressionProblem.TypeMismatch => SpecProblem.TypeMismatch,
+        ExpressionProblem.UnknownEnum or ExpressionProblem.UnknownEnumMember => SpecProblem.UnknownEnum,
+        ExpressionProblem.UnknownType => SpecProblem.UnknownType,
+        ExpressionProblem.NoStaticSize => SpecProblem.NoStaticSize,
+        _ => SpecProblem.UnknownEncoding,
+    };
+
     /// <summary>
     /// Where <paramref name="offset"/> of <paramref name="scalar"/>'s text is in the file (see
     /// <see cref="PositionIn"/> for how exact that is).

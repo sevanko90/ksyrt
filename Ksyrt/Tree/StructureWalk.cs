@@ -91,7 +91,7 @@ public sealed class StructureWalk
 
             var attribute = owner.Definition.Seq[frame.Next];
             var plan = attribute.GetPlan();
-            if (plan.Problem is not null || plan.Unsupported is not null || plan.Element is null)
+            if (plan.Problem is not null || plan.Element is null)
             {
                 frame.Next = owner.Definition.Seq.Count;
                 continue;

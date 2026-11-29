@@ -43,7 +43,10 @@ internal sealed class EndianPlan
     public bool ElseLittle { get; private set; }
 
     /// <summary>Why the switch did not compile; null when it did, or when there is none.</summary>
-    public string? Problem { get; private set; }
+    public string? Problem => this.Diagnostic?.Message;
+
+    /// <summary><see cref="Problem"/> as the spec's diagnostic, at the expression that did not compile; null when there is none.</summary>
+    public SpecDiagnostic? Diagnostic { get; private set; }
 
     /// <summary>The plan <paramref name="type"/> reads numbers by.</summary>
     public static EndianPlan Build(TypeDefinition type)
@@ -73,7 +76,7 @@ internal sealed class EndianPlan
         var on = KsExpression.Compile(spec.SwitchOn!.Text, scope);
         if (!on.Succeeded)
         {
-            this.Problem = $"The endian switch-on '{spec.SwitchOn.Text}' does not compile: {Describe(on.Diagnostics)}";
+            this.Diagnostic = Attributes.AttributeCompiler.FailedExpression(spec.SwitchOn, on.Diagnostics, $"The endian switch-on '{spec.SwitchOn.Text}' does not compile: {Describe(on.Diagnostics)}");
             return;
         }
 
@@ -91,7 +94,7 @@ internal sealed class EndianPlan
             var key = KsExpression.Compile(@case.Match.Text, scope);
             if (!key.Succeeded)
             {
-                this.Problem = $"The endian case '{@case.Match.Text}' does not compile: {Describe(key.Diagnostics)}";
+                this.Diagnostic = Attributes.AttributeCompiler.FailedExpression(@case.Match, key.Diagnostics, $"The endian case '{@case.Match.Text}' does not compile: {Describe(key.Diagnostics)}");
                 return;
             }
 

@@ -106,35 +106,6 @@ internal sealed class CompiledSpec
         }
     }
 
-    /// <summary>
-    /// Compiles every attribute and reports what is wrong with each: a problem that stops it
-    /// being placed, or a feature it uses that is not supported yet. What the reading of a spec
-    /// finds lazily, one attribute at a time, found all at once.
-    /// </summary>
-    public IReadOnlyList<(AttributeDefinition Attribute, KsError Error)> Check()
-    {
-        var found = new List<(AttributeDefinition, KsError)>();
-        foreach (var type in this.AllTypes())
-        {
-            if (type.Source.Meta?.Encoding is { } encoding && KsEncoding.Find(encoding) is null && type.Seq.Count + type.Instances.Count > 0)
-            {
-                found.Add(((type.Seq.Count > 0 ? type.Seq[0] : type.Instances[0]), KsError.Spec($"The encoding '{encoding}' of 'meta/encoding' is not known.")));
-            }
-
-            foreach (var attribute in type.Seq)
-            {
-                Check(attribute, found);
-            }
-
-            foreach (var attribute in type.Instances)
-            {
-                Check(attribute, found);
-            }
-        }
-
-        return found;
-    }
-
     /// <summary>What <c>_parent</c> is in <paramref name="type"/>; see <see cref="TypeDefinition.GetParentType"/>.</summary>
     public KsType? ParentTypeOf(TypeDefinition type)
     {
@@ -158,6 +129,13 @@ internal sealed class CompiledSpec
                         AddDistinct(holders, attribute.Owner);
                     }
 
+                    continue;
+                }
+
+                if (ReferenceEquals(attribute.Owner, type) && parent.Text.Trim() == "_parent")
+                {
+                    // A type that holds itself and gives the copy its own parent (a linked list: next, parent: _parent)
+                    // adds no parent that its other holders did not: the answer would only be the answer being found.
                     continue;
                 }
 
@@ -190,22 +168,20 @@ internal sealed class CompiledSpec
         }
     }
 
-    private static void Check(AttributeDefinition attribute, List<(AttributeDefinition, KsError)> found)
+    /// <summary>Every attribute and instance of every type, the order <see cref="SpecChecker"/> reports them in.</summary>
+    public IEnumerable<AttributeDefinition> AllAttributes()
     {
-        var plan = attribute.GetPlan();
-        if (plan.Problem is not null)
+        foreach (var type in this.AllTypes())
         {
-            found.Add((attribute, plan.Problem));
-        }
+            foreach (var attribute in type.Seq)
+            {
+                yield return attribute;
+            }
 
-        if (plan.Unsupported is not null)
-        {
-            found.Add((attribute, plan.Unsupported));
-        }
-
-        if (plan.Element?.EncodingProblem is { } encodingProblem)
-        {
-            found.Add((attribute, KsError.Spec(encodingProblem)));
+            foreach (var attribute in type.Instances)
+            {
+                yield return attribute;
+            }
         }
     }
 

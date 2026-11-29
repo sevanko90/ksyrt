@@ -132,7 +132,7 @@ internal static class Locator
                     continue;
             }
 
-            if (bit < start.StartBits || plan.Problem is not null || plan.Unsupported is not null || plan.Element is null)
+            if (bit < start.StartBits || plan.Problem is not null || plan.Element is null)
             {
                 return Step.Nothing;
             }

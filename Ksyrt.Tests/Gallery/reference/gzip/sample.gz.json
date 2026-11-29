@@ -1,0 +1,21 @@
+{
+  "body": "75 95 51 72 C3 30 08 44 AF E2 AB 49 53 4D E3 A9 D3 78 A6 F9 D2 E9 1B 8B D8 3C 16 E5 23 8A 22 21 58 60 D9 AC 8F 67 59 DA EB F3 BC 1D EB 57 DB 5E EB 77 B9 DF CB 52 B6 FD 56 96 7E 1C 77 B7 F8 29 FB 5E 96 F5 7C E6 D7 F6 28 19 D5 E3 F7 D8 99 6F BF 36 FF E3 8A 07 66 C6 D5 3C DB DE 2C DB FE B7 6E 8F DF 10 13 8E 3C C6 CC 7C 18 DA 9B 01 FC BC B5 00 03 6F E5 B9 C1 CA E7 E1 31 32 86 6B 85 83 3A 9A 57 43 E4 66 FD 8A 02 34 66 74 46 0A E1 59 94 5C B8 D3 94 11 AB 6F 6D BD 6A 37 49 9A F0 D8 1D B7 97 34 63 A5 35 FD F1 2C 71 89 88 ED BC CE 6A 67 F1 85 7E 86 39 E2 E8 9E 61 EA 0A D3 8A 7D B7 7B C4 47 B9 BC 09 3D C4 53 6E 0B B8 96 5A 80 9E 81 FD 18 34 6C 99 35 88 EB 56 C0 0A BF 29 FB 48 05 78 22 B7 64 60 DE CC 78 BF 41 3B AA 12 B8 E6 21 00 0E AF 92 C5 F1 68 80 79 11 FB 72 9D E6 34 9B B0 69 59 1F F2 3A E9 03 32 22 BA 74 10 51 26 86 04 19 00 19 D8 39 4C 8D AA AA 16 86 BD 15 DE 55 91 39 7D 64 FC 20 92 A0 15 13 B8 52 5D F9 76 7D C8 D2 B2 C6 FF 0D 9F 6C E0 4B BA AC B6 9A 80 C0 92 A9 74 38 41 5D 48 D2 E1 3A B5 11 A7 B8 83 C0 02 0C 55 8E C1 55 6C 33 75 DB AC 42 9F FE 48 BC 54 54 C2 A4 41 75 AA DB 90 19 D2 6B 5C FE 03",
+  "body_crc32": 3008270318,
+  "compression_method": "compression_methods_deflate",
+  "extra_flags": {
+    "compression_strength": "compression_strengths_best"
+  },
+  "flags": {
+    "has_comment": false,
+    "has_extra": false,
+    "has_header_crc": false,
+    "has_name": true,
+    "is_text": false,
+    "reserved1": 0
+  },
+  "len_uncompressed": 2000,
+  "magic": "1F 8B",
+  "mod_time": 0,
+  "name": "61 2E 74 78 74",
+  "os": "oses_unknown"
+}

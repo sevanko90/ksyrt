@@ -33,6 +33,31 @@ internal sealed class ParamDefinition(TypeDefinition owner, SpecParam source, in
         return known;
     }
 
+    /// <summary>
+    /// Whether an argument of type <paramref name="argument"/> can be passed for this parameter. Generous
+    /// where Kaitai is: any whole number is any integer parameter's, a number of either kind a float's,
+    /// and a type that is not known (<c>any</c>) is anything's.
+    /// </summary>
+    /// <param name="argument">The type of the argument's expression.</param>
+    public bool Accepts(KsType argument) => Accepts(this.GetParamType(), argument);
+
+    private static bool Accepts(KsType parameter, KsType argument)
+    {
+        if (parameter.Kind == KsTypeKind.Any || argument.Kind == KsTypeKind.Any)
+        {
+            return true;
+        }
+
+        return parameter.Kind switch
+        {
+            KsTypeKind.Integer => argument.Kind is KsTypeKind.Integer or KsTypeKind.Enum,
+            KsTypeKind.Float => argument.IsNumeric || argument.Kind == KsTypeKind.Enum,
+            KsTypeKind.Array => argument.Kind == KsTypeKind.Array && Accepts(parameter.Element!, argument.Element!),
+            KsTypeKind.Enum => argument.Kind == KsTypeKind.Enum && ReferenceEquals(parameter.EnumDefinition, argument.EnumDefinition) || argument.Kind == KsTypeKind.Integer,
+            _ => parameter.Kind == argument.Kind && (parameter.Kind != KsTypeKind.UserType || Equals(parameter.UserType, argument.UserType)),
+        };
+    }
+
     private KsType Resolve()
     {
         if (this.Source.Map.FindScalar("type")?.Text is not { } text)

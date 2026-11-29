@@ -44,7 +44,7 @@ internal sealed class LookBackInfo
     public static LookBackInfo Of(AttributeDefinition array)
     {
         var plan = array.GetPlan();
-        if (plan.Repeat == RepeatKind.None || plan.Problem is not null || plan.Unsupported is not null || plan.Element is null)
+        if (plan.Repeat == RepeatKind.None || plan.Problem is not null || plan.Element is null)
         {
             return None;
         }

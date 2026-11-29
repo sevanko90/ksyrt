@@ -1,0 +1,493 @@
+{
+  "sections": [
+    {
+      "body": {
+        "body": "6D 52 5B 0E C3 20 0C BB 0A 57 0B 1A 5A D1 E8 8A B4 7E 71 FA 95 58 34 0E F4 A3 11 4D 9C D8 79 E4 E3 94 90 AE EF DC BA 7D A5 72 D9 B7 EC BB 04 29 75 93 D0 BA BB 19 E2 23 B5 4A C8 23 CD C2 48 5A 40 B1 FF EB 0B B5 2D 8C FA 1A 62 07 60 6C 51 19 6F 20 53 FD E5 72 7C 1D 27 15 32 8E 27 B8 02 91 A3 C2 47 14 04 AA 37 B2 1F B2 56 BF 4B A6 8E A9 F4 2C 87 E6 88 AA 50 64 B0 76 B3 90 1A 80 06 93 A3 E7 A1 AC 83 1B 50 66 8C F6 84 BD 67 F7 D0 34 CB E3 ED 18 7E 6A D3 4F 7A 6E 5F D3 96 5B 62 C5 F0 C7 A7 D9 81 7F 3A 3F 68 F6 3A 9A 75 B8 6C 85 DB F2 7B 47 9C F8 69 5C B6 84 E6 F8 E6 DB 9E C4 F1 40 E8 28 80 B5 EB FF 03",
+        "header": {
+          "compression_method": "compression_deflated",
+          "crc32": 1665451483,
+          "extra": {
+            "entries": [
+
+            ]
+          },
+          "file_mod_time": {
+            "date": {
+              "day": 2,
+              "month": 1,
+              "padded_day": "02",
+              "padded_month": "01",
+              "padded_year": "2020",
+              "year": 2020,
+              "year_minus_1980": 40
+            },
+            "time": {
+              "hour": 3,
+              "minute": 4,
+              "padded_hour": "03",
+              "padded_minute": "04",
+              "padded_second": "06",
+              "second": 6,
+              "second_div_2": 3
+            }
+          },
+          "file_name": "a.txt",
+          "flags": {
+            "comp_options_raw": 0,
+            "comp_patched_data": false,
+            "deflated_mode": "deflate_mode_normal",
+            "file_encrypted": false,
+            "has_data_descriptor": false,
+            "lang_encoding": false,
+            "mask_header_values": false,
+            "reserved_1": false,
+            "reserved_2": 0,
+            "reserved_3": false,
+            "reserved_4": 0,
+            "strong_encrypt": false
+          },
+          "len_body_compressed": 201,
+          "len_body_uncompressed": 899,
+          "len_extra": 0,
+          "len_file_name": 5,
+          "version": 20
+        }
+      },
+      "magic": "50 4B",
+      "section_type": 1027
+    },
+    {
+      "body": {
+        "body": "69 6F 74 61 20 65 74 61 20 74 68 65 74 61 20 64 65 6C 74 61 20 67 61 6D 6D 61 20 61 6C 70 68 61 20 7A 65 74 61 20 7A 65 74 61 20 74 68 65 74 61 20 6B 61 70 70 61 20 69 6F 74 61 20 65 74 61 20 7A 65 74 61 20 7A 65 74 61 20 67 61 6D 6D 61 20 74 68 65 74 61 20 6B 61 70 70 61 20 69 6F 74 61 20 62 65 74 61 20 69 6F 74 61 20 64 65 6C 74 61 20 65 74 61 20 6B 61 70 70 61 20 61 6C 70 68 61 20 69 6F 74 61 20 6B 61 70 70 61 20 61 6C 70 68 61 20 64 65 6C 74 61 20 64 65 6C 74 61 20 64 65 6C 74 61 20 67 61 6D 6D 61 20 64 65 6C 74 61 20 6B 61 70 70 61 20 65 70 73 69 6C 6F 6E 20 67 61 6D 6D 61 20 74 68 65 74 61 20 69 6F 74 61 20 6B 61 70 70 61 20 65 74 61 20 6B 61 70 70 61 20 6B 61 70 70 61 20 65 70 73 69 6C 6F 6E 20 67 61 6D 6D 61 20 69 6F 74 61 20 74 68 65 74 61 20 7A 65 74 61 20 65 70 73 69 6C 6F 6E 20 64 65 6C 74 61 20 62 65 74 61 20 62 65 74 61 20 65 70 73 69 6C 6F 6E 20 61 6C 70 68 61 20 62 65 74",
+        "header": {
+          "compression_method": "compression_none",
+          "crc32": 1610338728,
+          "extra": {
+            "entries": [
+
+            ]
+          },
+          "file_mod_time": {
+            "date": {
+              "day": 2,
+              "month": 1,
+              "padded_day": "02",
+              "padded_month": "01",
+              "padded_year": "2020",
+              "year": 2020,
+              "year_minus_1980": 40
+            },
+            "time": {
+              "hour": 3,
+              "minute": 4,
+              "padded_hour": "03",
+              "padded_minute": "04",
+              "padded_second": "06",
+              "second": 6,
+              "second_div_2": 3
+            }
+          },
+          "file_name": "dir/b.txt",
+          "flags": {
+            "comp_options_raw": 0,
+            "comp_patched_data": false,
+            "file_encrypted": false,
+            "has_data_descriptor": false,
+            "lang_encoding": false,
+            "mask_header_values": false,
+            "reserved_1": false,
+            "reserved_2": 0,
+            "reserved_3": false,
+            "reserved_4": 0,
+            "strong_encrypt": false
+          },
+          "len_body_compressed": 300,
+          "len_body_uncompressed": 300,
+          "len_extra": 0,
+          "len_file_name": 9,
+          "version": 20
+        }
+      },
+      "magic": "50 4B",
+      "section_type": 1027
+    },
+    {
+      "body": {
+        "body": "63 60 64 62 66 61 65 63 E7 E0 E4 E2 E6 E1 E5 E3 17 10 14 12 16 11 15 13 97 90 94 92 96 91 95 93 57 50 54 52 56 51 55 53 D7 D0 D4 D2 D6 D1 D5 D3 37 30 34 32 36 31 35 33 B7 B0 B4 B2 B6 B1 B5 B3 77 70 74 72 76 71 75 73 F7 F0 F4 F2 F6 F1 F5 F3 0F 08 0C 0A 0E 09 0D 0B 8F 88 8C 8A 8E 89 8D 8B 4F 48 4C 4A 4E 49 4D 4B CF C8 CC CA CE C9 CD CB 2F 28 2C 2A 2E 29 2D 2B AF A8 AC AA AE A9 AD AB 6F 68 6C 6A 6E 69 6D 6B EF E8 EC EA EE E9 ED EB 9F 30 71 D2 E4 29 53 A7 4D 9F 31 73 D6 EC 39 73 E7 CD 5F B0 70 D1 E2 25 4B 97 2D 5F B1 72 D5 EA 35 6B D7 AD DF B0 71 D3 E6 2D 5B B7 6D DF B1 73 D7 EE 3D 7B F7 ED 3F 70 F0 D0 E1 23 47 8F 1D 3F 71 F2 D4 E9 33 67 CF 9D BF 70 F1 D2 E5 2B 57 AF 5D BF 71 F3 D6 ED 3B 77 EF DD 7F F0 F0 D1 E3 27 4F 9F 3D 7F F1 F2 D5 EB 37 6F DF BD FF F0 F1 D3 E7 2F 5F BF 7D FF F1 F3 D7 EF 3F 7F FF FD 67 18 E1 FE 07 00",
+        "header": {
+          "compression_method": "compression_deflated",
+          "crc32": 476132726,
+          "extra": {
+            "entries": [
+
+            ]
+          },
+          "file_mod_time": {
+            "date": {
+              "day": 2,
+              "month": 1,
+              "padded_day": "02",
+              "padded_month": "01",
+              "padded_year": "2020",
+              "year": 2020,
+              "year_minus_1980": 40
+            },
+            "time": {
+              "hour": 3,
+              "minute": 4,
+              "padded_hour": "03",
+              "padded_minute": "04",
+              "padded_second": "06",
+              "second": 6,
+              "second_div_2": 3
+            }
+          },
+          "file_name": "dir/c.bin",
+          "flags": {
+            "comp_options_raw": 0,
+            "comp_patched_data": false,
+            "deflated_mode": "deflate_mode_normal",
+            "file_encrypted": false,
+            "has_data_descriptor": false,
+            "lang_encoding": false,
+            "mask_header_values": false,
+            "reserved_1": false,
+            "reserved_2": 0,
+            "reserved_3": false,
+            "reserved_4": 0,
+            "strong_encrypt": false
+          },
+          "len_body_compressed": 276,
+          "len_body_uncompressed": 512,
+          "len_extra": 0,
+          "len_file_name": 9,
+          "version": 20
+        }
+      },
+      "magic": "50 4B",
+      "section_type": 1027
+    },
+    {
+      "body": {
+        "comment": "",
+        "compression_method": "compression_deflated",
+        "crc32": 1665451483,
+        "disk_number_start": 0,
+        "ext_file_attr": 27525120,
+        "extra": {
+          "entries": [
+
+          ]
+        },
+        "file_mod_time": {
+          "date": {
+            "day": 2,
+            "month": 1,
+            "padded_day": "02",
+            "padded_month": "01",
+            "padded_year": "2020",
+            "year": 2020,
+            "year_minus_1980": 40
+          },
+          "time": {
+            "hour": 3,
+            "minute": 4,
+            "padded_hour": "03",
+            "padded_minute": "04",
+            "padded_second": "06",
+            "second": 6,
+            "second_div_2": 3
+          }
+        },
+        "file_name": "a.txt",
+        "flags": 0,
+        "int_file_attr": 0,
+        "len_body_compressed": 201,
+        "len_body_uncompressed": 899,
+        "len_comment": 0,
+        "len_extra": 0,
+        "len_file_name": 5,
+        "local_header": {
+          "body": {
+            "body": "6D 52 5B 0E C3 20 0C BB 0A 57 0B 1A 5A D1 E8 8A B4 7E 71 FA 95 58 34 0E F4 A3 11 4D 9C D8 79 E4 E3 94 90 AE EF DC BA 7D A5 72 D9 B7 EC BB 04 29 75 93 D0 BA BB 19 E2 23 B5 4A C8 23 CD C2 48 5A 40 B1 FF EB 0B B5 2D 8C FA 1A 62 07 60 6C 51 19 6F 20 53 FD E5 72 7C 1D 27 15 32 8E 27 B8 02 91 A3 C2 47 14 04 AA 37 B2 1F B2 56 BF 4B A6 8E A9 F4 2C 87 E6 88 AA 50 64 B0 76 B3 90 1A 80 06 93 A3 E7 A1 AC 83 1B 50 66 8C F6 84 BD 67 F7 D0 34 CB E3 ED 18 7E 6A D3 4F 7A 6E 5F D3 96 5B 62 C5 F0 C7 A7 D9 81 7F 3A 3F 68 F6 3A 9A 75 B8 6C 85 DB F2 7B 47 9C F8 69 5C B6 84 E6 F8 E6 DB 9E C4 F1 40 E8 28 80 B5 EB FF 03",
+            "header": {
+              "compression_method": "compression_deflated",
+              "crc32": 1665451483,
+              "extra": {
+                "entries": [
+
+                ]
+              },
+              "file_mod_time": {
+                "date": {
+                  "day": 2,
+                  "month": 1,
+                  "padded_day": "02",
+                  "padded_month": "01",
+                  "padded_year": "2020",
+                  "year": 2020,
+                  "year_minus_1980": 40
+                },
+                "time": {
+                  "hour": 3,
+                  "minute": 4,
+                  "padded_hour": "03",
+                  "padded_minute": "04",
+                  "padded_second": "06",
+                  "second": 6,
+                  "second_div_2": 3
+                }
+              },
+              "file_name": "a.txt",
+              "flags": {
+                "comp_options_raw": 0,
+                "comp_patched_data": false,
+                "deflated_mode": "deflate_mode_normal",
+                "file_encrypted": false,
+                "has_data_descriptor": false,
+                "lang_encoding": false,
+                "mask_header_values": false,
+                "reserved_1": false,
+                "reserved_2": 0,
+                "reserved_3": false,
+                "reserved_4": 0,
+                "strong_encrypt": false
+              },
+              "len_body_compressed": 201,
+              "len_body_uncompressed": 899,
+              "len_extra": 0,
+              "len_file_name": 5,
+              "version": 20
+            }
+          },
+          "magic": "50 4B",
+          "section_type": 1027
+        },
+        "ofs_local_header": 0,
+        "version_made_by": 788,
+        "version_needed_to_extract": 20
+      },
+      "magic": "50 4B",
+      "section_type": 513
+    },
+    {
+      "body": {
+        "comment": "",
+        "compression_method": "compression_none",
+        "crc32": 1610338728,
+        "disk_number_start": 0,
+        "ext_file_attr": 27525120,
+        "extra": {
+          "entries": [
+
+          ]
+        },
+        "file_mod_time": {
+          "date": {
+            "day": 2,
+            "month": 1,
+            "padded_day": "02",
+            "padded_month": "01",
+            "padded_year": "2020",
+            "year": 2020,
+            "year_minus_1980": 40
+          },
+          "time": {
+            "hour": 3,
+            "minute": 4,
+            "padded_hour": "03",
+            "padded_minute": "04",
+            "padded_second": "06",
+            "second": 6,
+            "second_div_2": 3
+          }
+        },
+        "file_name": "dir/b.txt",
+        "flags": 0,
+        "int_file_attr": 0,
+        "len_body_compressed": 300,
+        "len_body_uncompressed": 300,
+        "len_comment": 0,
+        "len_extra": 0,
+        "len_file_name": 9,
+        "local_header": {
+          "body": {
+            "body": "69 6F 74 61 20 65 74 61 20 74 68 65 74 61 20 64 65 6C 74 61 20 67 61 6D 6D 61 20 61 6C 70 68 61 20 7A 65 74 61 20 7A 65 74 61 20 74 68 65 74 61 20 6B 61 70 70 61 20 69 6F 74 61 20 65 74 61 20 7A 65 74 61 20 7A 65 74 61 20 67 61 6D 6D 61 20 74 68 65 74 61 20 6B 61 70 70 61 20 69 6F 74 61 20 62 65 74 61 20 69 6F 74 61 20 64 65 6C 74 61 20 65 74 61 20 6B 61 70 70 61 20 61 6C 70 68 61 20 69 6F 74 61 20 6B 61 70 70 61 20 61 6C 70 68 61 20 64 65 6C 74 61 20 64 65 6C 74 61 20 64 65 6C 74 61 20 67 61 6D 6D 61 20 64 65 6C 74 61 20 6B 61 70 70 61 20 65 70 73 69 6C 6F 6E 20 67 61 6D 6D 61 20 74 68 65 74 61 20 69 6F 74 61 20 6B 61 70 70 61 20 65 74 61 20 6B 61 70 70 61 20 6B 61 70 70 61 20 65 70 73 69 6C 6F 6E 20 67 61 6D 6D 61 20 69 6F 74 61 20 74 68 65 74 61 20 7A 65 74 61 20 65 70 73 69 6C 6F 6E 20 64 65 6C 74 61 20 62 65 74 61 20 62 65 74 61 20 65 70 73 69 6C 6F 6E 20 61 6C 70 68 61 20 62 65 74",
+            "header": {
+              "compression_method": "compression_none",
+              "crc32": 1610338728,
+              "extra": {
+                "entries": [
+
+                ]
+              },
+              "file_mod_time": {
+                "date": {
+                  "day": 2,
+                  "month": 1,
+                  "padded_day": "02",
+                  "padded_month": "01",
+                  "padded_year": "2020",
+                  "year": 2020,
+                  "year_minus_1980": 40
+                },
+                "time": {
+                  "hour": 3,
+                  "minute": 4,
+                  "padded_hour": "03",
+                  "padded_minute": "04",
+                  "padded_second": "06",
+                  "second": 6,
+                  "second_div_2": 3
+                }
+              },
+              "file_name": "dir/b.txt",
+              "flags": {
+                "comp_options_raw": 0,
+                "comp_patched_data": false,
+                "file_encrypted": false,
+                "has_data_descriptor": false,
+                "lang_encoding": false,
+                "mask_header_values": false,
+                "reserved_1": false,
+                "reserved_2": 0,
+                "reserved_3": false,
+                "reserved_4": 0,
+                "strong_encrypt": false
+              },
+              "len_body_compressed": 300,
+              "len_body_uncompressed": 300,
+              "len_extra": 0,
+              "len_file_name": 9,
+              "version": 20
+            }
+          },
+          "magic": "50 4B",
+          "section_type": 1027
+        },
+        "ofs_local_header": 236,
+        "version_made_by": 788,
+        "version_needed_to_extract": 20
+      },
+      "magic": "50 4B",
+      "section_type": 513
+    },
+    {
+      "body": {
+        "comment": "",
+        "compression_method": "compression_deflated",
+        "crc32": 476132726,
+        "disk_number_start": 0,
+        "ext_file_attr": 27525120,
+        "extra": {
+          "entries": [
+
+          ]
+        },
+        "file_mod_time": {
+          "date": {
+            "day": 2,
+            "month": 1,
+            "padded_day": "02",
+            "padded_month": "01",
+            "padded_year": "2020",
+            "year": 2020,
+            "year_minus_1980": 40
+          },
+          "time": {
+            "hour": 3,
+            "minute": 4,
+            "padded_hour": "03",
+            "padded_minute": "04",
+            "padded_second": "06",
+            "second": 6,
+            "second_div_2": 3
+          }
+        },
+        "file_name": "dir/c.bin",
+        "flags": 0,
+        "int_file_attr": 0,
+        "len_body_compressed": 276,
+        "len_body_uncompressed": 512,
+        "len_comment": 0,
+        "len_extra": 0,
+        "len_file_name": 9,
+        "local_header": {
+          "body": {
+            "body": "63 60 64 62 66 61 65 63 E7 E0 E4 E2 E6 E1 E5 E3 17 10 14 12 16 11 15 13 97 90 94 92 96 91 95 93 57 50 54 52 56 51 55 53 D7 D0 D4 D2 D6 D1 D5 D3 37 30 34 32 36 31 35 33 B7 B0 B4 B2 B6 B1 B5 B3 77 70 74 72 76 71 75 73 F7 F0 F4 F2 F6 F1 F5 F3 0F 08 0C 0A 0E 09 0D 0B 8F 88 8C 8A 8E 89 8D 8B 4F 48 4C 4A 4E 49 4D 4B CF C8 CC CA CE C9 CD CB 2F 28 2C 2A 2E 29 2D 2B AF A8 AC AA AE A9 AD AB 6F 68 6C 6A 6E 69 6D 6B EF E8 EC EA EE E9 ED EB 9F 30 71 D2 E4 29 53 A7 4D 9F 31 73 D6 EC 39 73 E7 CD 5F B0 70 D1 E2 25 4B 97 2D 5F B1 72 D5 EA 35 6B D7 AD DF B0 71 D3 E6 2D 5B B7 6D DF B1 73 D7 EE 3D 7B F7 ED 3F 70 F0 D0 E1 23 47 8F 1D 3F 71 F2 D4 E9 33 67 CF 9D BF 70 F1 D2 E5 2B 57 AF 5D BF 71 F3 D6 ED 3B 77 EF DD 7F F0 F0 D1 E3 27 4F 9F 3D 7F F1 F2 D5 EB 37 6F DF BD FF F0 F1 D3 E7 2F 5F BF 7D FF F1 F3 D7 EF 3F 7F FF FD 67 18 E1 FE 07 00",
+            "header": {
+              "compression_method": "compression_deflated",
+              "crc32": 476132726,
+              "extra": {
+                "entries": [
+
+                ]
+              },
+              "file_mod_time": {
+                "date": {
+                  "day": 2,
+                  "month": 1,
+                  "padded_day": "02",
+                  "padded_month": "01",
+                  "padded_year": "2020",
+                  "year": 2020,
+                  "year_minus_1980": 40
+                },
+                "time": {
+                  "hour": 3,
+                  "minute": 4,
+                  "padded_hour": "03",
+                  "padded_minute": "04",
+                  "padded_second": "06",
+                  "second": 6,
+                  "second_div_2": 3
+                }
+              },
+              "file_name": "dir/c.bin",
+              "flags": {
+                "comp_options_raw": 0,
+                "comp_patched_data": false,
+                "deflated_mode": "deflate_mode_normal",
+                "file_encrypted": false,
+                "has_data_descriptor": false,
+                "lang_encoding": false,
+                "mask_header_values": false,
+                "reserved_1": false,
+                "reserved_2": 0,
+                "reserved_3": false,
+                "reserved_4": 0,
+                "strong_encrypt": false
+              },
+              "len_body_compressed": 276,
+              "len_body_uncompressed": 512,
+              "len_extra": 0,
+              "len_file_name": 9,
+              "version": 20
+            }
+          },
+          "magic": "50 4B",
+          "section_type": 1027
+        },
+        "ofs_local_header": 575,
+        "version_made_by": 788,
+        "version_needed_to_extract": 20
+      },
+      "magic": "50 4B",
+      "section_type": 513
+    },
+    {
+      "body": {
+        "comment": "gallery sample",
+        "disk_of_central_dir": 0,
+        "disk_of_end_of_central_dir": 0,
+        "len_central_dir": 161,
+        "len_comment": 14,
+        "num_central_dir_entries_on_disk": 3,
+        "num_central_dir_entries_total": 3,
+        "ofs_central_dir": 890
+      },
+      "magic": "50 4B",
+      "section_type": 1541
+    }
+  ]
+}

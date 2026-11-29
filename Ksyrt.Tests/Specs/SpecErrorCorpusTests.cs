@@ -7,9 +7,9 @@ namespace Ksyrt.Tests.Specs;
 /// The suite's deliberately broken specs (<c>formats_err/</c>). Those whose error is in the
 /// file's structure give the diagnostic listed here, at the place the compiler's expected error
 /// (the comment each file opens with) names. The rest are errors of types, expressions and values
-/// - an unknown type, a bad size, a type mismatch - which load clean here and belong to the steps
-/// that check them; each of those steps moves its files into a list of its own (step 3's parse
-/// errors in <c>ExpressionCorpusTests</c>, step 4's name and type errors in <c>CompiledSpecTests</c>).
+/// - an unknown type, a bad size, a type mismatch - which load clean here and are found by
+/// <see cref="Ksyrt.Types.KsSpecChecks.Check"/> (<c>SpecCheckTests</c>, which holds all of the suite's broken specs to the
+/// pass list <c>formats_err_passing.txt</c>).
 /// </summary>
 public class SpecErrorCorpusTests
 {
@@ -19,6 +19,7 @@ public class SpecErrorCorpusTests
         { "attr_bad_id.ksy", SpecProblem.InvalidName, 7, 9 },
         { "attr_bad_key.ksy", SpecProblem.UnknownKey, 12, 5 },
         { "enum_member_name_bad.ksy", SpecProblem.InvalidName, 10, 10 },
+        { "enum_member_name_dup.ksy", SpecProblem.DuplicateName, 10, 5 },
         { "enum_name_bad.ksy", SpecProblem.InvalidName, 7, 3 },
         { "enum_unquoted_null.ksy", SpecProblem.MissingKey, 8, 5 },
         { "id_clash_params_vs_inst_pos.ksy", SpecProblem.DuplicateName, 14, 3 },
@@ -37,6 +38,7 @@ public class SpecErrorCorpusTests
         { "meta_bad_id2.ksy", SpecProblem.InvalidName, 5, 7 },
         { "meta_bad_id3.ksy", SpecProblem.InvalidName, 5, 7 },
         { "meta_bad_key.ksy", SpecProblem.UnknownKey, 6, 3 },
+        { "meta_low_ks_version.ksy", SpecProblem.MalformedValue, 6, 15 },
         { "meta_bad_ks_version.ksy", SpecProblem.MalformedValue, 6, 15 },
         { "meta_no_id.ksy", SpecProblem.MissingKey, 5, 3 },
         { "meta_not_map.ksy", SpecProblem.WrongNodeKind, 4, 7 },

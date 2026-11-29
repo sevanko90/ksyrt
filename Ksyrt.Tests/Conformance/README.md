@@ -28,6 +28,24 @@ of cases that pass. A case that passes and is not listed fails the test until it
 newly passing case is a change to record), and a listed case that fails is a regression, so the
 list only grows. Setting `KSYRT_UPDATE_CONFORMANCE=1` rewrites `passing.txt` from a run.
 
+### The broken specs
+
+`Types/SpecCheckTests` holds all of `formats_err/` to what its comments say: for each spec, a
+diagnostic - found loading or by `KsSpecChecks.Check` - on the line the comment's path leads to, of the
+kind the compiler's sentence means (wording is the compiler's own, so `Support/ExpectedSpecError` maps
+sentences to `SpecProblem`s). `formats_err_passing.txt` is the pass list, kept as `passing.txt` is. All
+154 broken specs pass; the other two files of the folder, `params_def_top_imported.ksy` and
+`params_def_subtype_imported.ksy`, are not errors but the specs the `params_call_*` cases import. What
+is looser than the compiler:
+
+- `expr_sizeof_value_dynamic3.ksy` opens with `# ?`: the suite states no error. The test expects what
+  its twin `expr_sizeof_value_dynamic2.ksy` gets.
+- A `_sizeof` of something whose size depends on what is read is an error to the compiler, and to
+  `Check` only as a whole `value:` (`_sizeof`, `name._sizeof`); inside a larger expression it is read
+  at run time as for any other.
+- The compiler warns about an encoding it does not know; `Check` warns too, though reading a string
+  with it fails its node.
+
 Update them by copying the four folders from a newer commit and changing the commit above - never
 edit one in place.
 

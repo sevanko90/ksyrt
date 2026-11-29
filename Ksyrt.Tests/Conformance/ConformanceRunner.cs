@@ -62,14 +62,6 @@ public static class ConformanceRunner
             return result with { Category = "unsupported", Detail = "opaque types are not supported yet. " + result.Detail };
         }
 
-        foreach (var (_, error) in tree.Compiled.Check())
-        {
-            if (error.Kind == KsErrorKind.Unsupported)
-            {
-                return result with { Category = "unsupported", Detail = error.Message + " " + result.Detail };
-            }
-        }
-
         return result;
     }
 
