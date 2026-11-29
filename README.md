@@ -17,7 +17,10 @@ Built for inputs of many gigabytes:
 
 Status: in development. See [docs/plan.md](docs/plan.md).
 
-## Quick start
+## Quick start: reading values
+
+Pull values out of a file by name, as you would with a JSON parser.
+
 
 A format: a one-byte version, a 24-bit length, then that many bytes of data.
 
@@ -60,9 +63,101 @@ if (node.Status == KsNodeStatus.Failed)
 - **You dispose what you open**: the tree, then the input.
 - **Nothing throws out of the tree.** A value that cannot be read is an error on its node, and the
   rest of the tree stays readable.
-- **For a UI**, read through `node.Budgeted(budget)`: a query that would do more work than the
-  budget allows comes back pending, and `tree.Settle(node, stopping)` finishes it on a background
-  thread.
+
+### Nested and repeated structures
+
+An archive: a magic number, a count, then that many entries, each a name and a body.
+
+```yaml
+meta:
+  id: archive
+  endian: le
+  encoding: UTF-8
+seq:
+  - id: magic
+    contents: ARC1
+  - id: num_files
+    type: u2
+  - id: files
+    type: file_entry
+    repeat: expr
+    repeat-expr: num_files
+types:
+  file_entry:
+    seq:
+      - id: name_len
+        type: u1
+      - id: name
+        type: str
+        size: name_len
+      - id: body_size
+        type: u4
+      - id: body
+        size: body_size
+```
+
+```csharp
+var spec = KsySpec.Load(File.ReadAllText("archive.ksy"));
+using var file = new MappedInputSource("files.arc");
+using var tree = spec.Open(file);
+
+foreach (var entry in tree.Root["files"].Children)
+{
+    Console.WriteLine($"{entry["name"].AsString()}: {entry["body_size"].AsInteger()} bytes");
+}
+
+// Or go straight to one. Finding entry 500 reads the lengths of the entries before it, never their bodies.
+string? name = tree.Root["files"][500]["name"].AsString();
+```
+
+## Browsing a file in a UI
+
+The other use is asking what a file *is*: showing every node, where it lies in the file, and what
+it holds, while the user scrolls. Every node can describe itself, so a viewer needs no knowledge
+of the format.
+
+```csharp
+var budget = new KsBudget(bytesRead: 1 << 20, steps: 50_000);   // what one frame may spend
+var root = tree.Root.Budgeted(budget);                          // every node reached from it is metered
+
+void Draw(KsNode node, int depth)
+{
+    KsRange range = node.Range;                                 // offset and length in the input, to highlight
+    string shown = node.Status switch
+    {
+        KsNodeStatus.Ready when node.Kind is KsNodeKind.Object or KsNodeKind.Array => "",
+        KsNodeStatus.Ready => node.EnumName ?? node.ReadValue().Result.ToString(),
+        KsNodeStatus.Failed => $"error: {node.Error!.Message}",
+        var other => other.ToString(),                          // Pending, Incomplete or Absent
+    };
+    Console.WriteLine($"{new string(' ', depth * 2)}{node.Name} : {node.TypeText} @{range.Offset} {shown}");
+
+    foreach (var child in node.Children)
+    {
+        Draw(child, depth + 1);
+    }
+}
+
+budget.Refill();                                                // once per frame
+Draw(root, 0);
+```
+
+- **A node describes itself**: `Name`, `Kind` (scalar, string, bytes, object, array),
+  `TypeText`, `Range` (with bit offsets for bit fields), `Doc`, `EnumName`, and `Path`
+  (`/files/3/name`), which stays the same for the life of the tree and works as a row key.
+- **Nothing stalls a frame.** Work past the budget comes back `Pending`, and what was done is
+  kept. Finish it off the UI thread and redraw when it is done:
+  `Task.Run(() => tree.Settle(node, stopping))`. A node whose bytes have not arrived yet is
+  `Incomplete`, which is not an error. Budget the root and navigate from it
+  (`tree.Root.Budgeted(budget)["files"][500]`): a node found without a budget has already done its
+  work, unmetered.
+- **Large arrays**: draw only the visible rows, with `node[i]` and `node.ElementsFound`. To make
+  scrolling far into an array of variable-size elements cheap, run
+  `tree.Walk.Advance(byteBudget, stopping)` in the background; it records where elements start as
+  it goes. `node.RepeatAccess` says whether an array can be jumped into by arithmetic or must be
+  walked.
+- **From the caret to a node**: `tree.Locate(offset, budget).Deepest` is the innermost node
+  holding that byte.
 
 The rest is in the API's documentation comments.
 

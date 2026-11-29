@@ -1,10 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
+using System.Threading;
+using Ksyrt.Budgets;
 using Ksyrt.Input;
 using Ksyrt.Processing;
 using Ksyrt.Specs;
 using Ksyrt.Storage;
 using Ksyrt.Streams;
+using Ksyrt.Tests.Support;
 using Ksyrt.Tree;
 using Xunit;
 
@@ -50,6 +55,97 @@ public class ReadmeTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    private const string Archive = "meta:\n  id: archive\n  endian: le\n  encoding: UTF-8\nseq:\n  - id: magic\n    contents: ARC1\n  - id: num_files\n    type: u2\n  - id: files\n    type: file_entry\n    repeat: expr\n    repeat-expr: num_files\ntypes:\n  file_entry:\n    seq:\n      - id: name_len\n        type: u1\n      - id: name\n        type: str\n        size: name_len\n      - id: body_size\n        type: u4\n      - id: body\n        size: body_size\n";
+
+    private const int BodySize = 1000;
+
+    /// <summary>An archive of <paramref name="count"/> entries named <c>f0</c>, <c>f1</c>..., each with a body of <see cref="BodySize"/> bytes.</summary>
+    private static byte[] ArchiveOf(int count)
+    {
+        var bytes = new List<byte>(Encoding.ASCII.GetBytes("ARC1")) { (byte)count, (byte)(count >> 8) };
+        for (var i = 0; i < count; i++)
+        {
+            var name = Encoding.UTF8.GetBytes($"f{i}");
+            bytes.Add((byte)name.Length);
+            bytes.AddRange(name);
+            bytes.AddRange(BitConverter.GetBytes(BodySize));
+            bytes.AddRange(new byte[BodySize]);
+        }
+
+        return bytes.ToArray();
+    }
+
+    [Fact]
+    public void TheNestedExample_ReadsEveryEntry_AndEntry500WithoutReadingABody()
+    {
+        var spec = KsySpec.Load(Archive);
+        var file = new CountingInput(new MemoryInput(ArchiveOf(600)));
+        using var tree = spec.Open(file);
+
+        var lines = new List<string>();
+        foreach (var entry in tree.Root["files"].Children)
+        {
+            lines.Add($"{entry["name"].AsString()}: {entry["body_size"].AsInteger()} bytes");
+        }
+
+        Assert.Equal(600, lines.Count);
+        Assert.Equal("f599: 1000 bytes", lines[599]);
+
+        using var fresh = spec.Open(file = new CountingInput(new MemoryInput(ArchiveOf(600))));
+        string? name = fresh.Root["files"][500]["name"].AsString();
+
+        Assert.Equal("f500", name);
+        Assert.True(file.DistinctBytesRead < 600 * 16, $"read {file.DistinctBytesRead} bytes: more than the headers");
+    }
+
+    [Fact]
+    public void TheBrowsingExample_DrawsEveryNode_PendingUnderASmallBudget_ThenSettled()
+    {
+        var spec = KsySpec.Load(Archive);
+        using var tree = spec.Open(new MemoryInput(ArchiveOf(3)));
+        var output = new StringBuilder();
+
+        var budget = new KsBudget(bytesRead: 1 << 20, steps: 50_000);
+        var root = tree.Root.Budgeted(budget);
+
+        void Draw(KsNode node, int depth)
+        {
+            KsRange range = node.Range;
+            string shown = node.Status switch
+            {
+                KsNodeStatus.Ready when node.Kind is KsNodeKind.Object or KsNodeKind.Array => "",
+                KsNodeStatus.Ready => node.EnumName ?? node.ReadValue().Result.ToString(),
+                KsNodeStatus.Failed => $"error: {node.Error!.Message}",
+                var other => other.ToString(),
+            };
+            output.AppendLine($"{new string(' ', depth * 2)}{node.Name} : {node.TypeText} @{range.Offset} {shown}");
+
+            foreach (var child in node.Children)
+            {
+                Draw(child, depth + 1);
+            }
+        }
+
+        budget.Refill();
+        Draw(root, 0);
+
+        var drawn = output.ToString();
+        Assert.Contains("num_files : u2 @4 3", drawn, StringComparison.Ordinal);
+        Assert.Contains("name : str @7 \"f0\"", drawn, StringComparison.Ordinal);
+        Assert.Equal("/files/2/name", tree.Root["files"][2]["name"].Path);
+
+        // A budget too small for the walk leaves an element far in pending, and Settle finishes it.
+        using var big = spec.Open(new MemoryInput(ArchiveOf(600)));
+        var small = new KsBudget(bytesRead: 1 << 20, steps: 10);
+        Assert.Equal(KsNodeStatus.Pending, big.Root.Budgeted(small)["files"][500]["name"].Status);
+        Assert.Equal(SettleStatus.Done, big.Settle(big.Root["files"], CancellationToken.None));
+        small.Refill();
+        Assert.Equal("f500", big.Root.Budgeted(small)["files"][500]["name"].AsString());
+
+        // From the caret to a node: byte 10 is in the first entry's body_size.
+        Assert.Equal("/files/0/body_size", tree.Locate(10, budget).Deepest.Path);
     }
 
     [Fact]
