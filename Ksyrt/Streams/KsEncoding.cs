@@ -76,6 +76,35 @@ public sealed class KsEncoding
     }
 
     /// <summary>
+    /// The way Kaitai's style guide spells the encoding <paramref name="kaitaiName"/> names - <c>UTF-8</c>,
+    /// <c>ASCII</c>, <c>UTF-16LE</c>, <c>ISO-8859-1</c>, <c>IBM437</c>, <c>SJIS</c>, <c>windows-1252</c> - or null when
+    /// the name is none of the families that have one. It is the name itself when that is already the canonical
+    /// spelling, so a name differing from the answer is one a spec should write otherwise.
+    /// </summary>
+    /// <param name="kaitaiName">An encoding name as a spec gives it.</param>
+    public static string? CanonicalName(string kaitaiName)
+    {
+        ArgumentNullException.ThrowIfNull(kaitaiName);
+        var key = Normalise(kaitaiName);
+        return key switch
+        {
+            "UTF8" => "UTF-8",
+            "ASCII" or "USASCII" => "ASCII",
+            "UTF16LE" => "UTF-16LE",
+            "UTF16BE" => "UTF-16BE",
+            "UTF32LE" => "UTF-32LE",
+            "UTF32BE" => "UTF-32BE",
+            "LATIN1" or "ISOLATIN1" or "ISO88591" => "ISO-8859-1",
+            "SJIS" or "SHIFTJIS" => "SJIS",
+            _ when key.StartsWith("ISO8859", StringComparison.Ordinal) && key.Length > 7 => "ISO-8859-" + key[7..],
+            _ when key.StartsWith("IBM", StringComparison.Ordinal) && int.TryParse(key.AsSpan(3), out _) => key,
+            _ when key.StartsWith("CP", StringComparison.Ordinal) && int.TryParse(key.AsSpan(2), out var page) => page is 437 or 850 or 866 ? "IBM" + page : "windows-" + page,
+            _ when key.StartsWith("WINDOWS", StringComparison.Ordinal) && int.TryParse(key.AsSpan(7), out _) => "windows-" + key[7..],
+            _ => null,
+        };
+    }
+
+    /// <summary>
     /// Decodes the bytes of <paramref name="range"/> in <paramref name="input"/> to a string -
     /// the one allocation a string value costs, made only when the value is asked for. The bytes
     /// are read from one contiguous span when the input has them so, otherwise gathered into a

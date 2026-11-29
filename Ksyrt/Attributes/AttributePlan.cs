@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
+using Ksyrt.Specs;
 
 namespace Ksyrt.Attributes;
 
@@ -18,6 +19,12 @@ internal sealed class AttributePlan
 
     /// <summary>The unsupported feature the attribute uses; null when it uses none.</summary>
     public KsError? Unsupported { get; init; }
+
+    /// <summary><see cref="Problem"/> as the spec's diagnostic, with its kind and where in the file it is; null when there is no problem.</summary>
+    public SpecDiagnostic? Diagnostic { get; init; }
+
+    /// <summary><see cref="Unsupported"/> as the spec's diagnostic, at the attribute; null when it uses nothing unsupported.</summary>
+    public SpecDiagnostic? UnsupportedDiagnostic { get; init; }
 
     /// <summary>The <c>if</c> condition; null when there is none.</summary>
     public KsExpression? If { get; init; }

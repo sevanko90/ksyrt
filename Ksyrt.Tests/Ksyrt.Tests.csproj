@@ -29,6 +29,7 @@
     <None Include="Conformance\src\*.bin" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Conformance\spec\ks\*.kst" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Conformance\passing.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Conformance\formats_err_passing.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

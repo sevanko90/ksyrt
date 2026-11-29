@@ -48,16 +48,27 @@ internal static class AttributeCompiler
     /// <summary>Compiles a value instance's <c>value</c> expression in its type's scope.</summary>
     public static ValueInstanceCompilation CompileValue(AttributeDefinition attribute)
     {
-        if (attribute.Source.Map.Find("value") is not SpecScalar text)
+        var node = attribute.Source.Map.FindEntry("value");
+        if (node?.Content is not SpecScalar { IsNull: false } text)
         {
-            return new(null, "'value' must be a single expression.");
+            return new(null, new SpecDiagnostic(SpecProblem.WrongNodeKind, node?.Key.Position ?? attribute.Source.Position, "'value' must be a single expression."));
         }
 
         var compiled = KsExpression.Compile(text.Text, new AttributeScope(attribute.Owner, hasIndex: false));
         return compiled.Succeeded
             ? new(compiled.Expression, null)
-            : new(null, $"'value: {text.Text}' of '{attribute.Name}': {EndianPlan.Describe(compiled.Diagnostics)}");
+            : new(null, FailedExpression(text, compiled.Diagnostics, $"'value: {text.Text}' of '{attribute.Name}': {EndianPlan.Describe(compiled.Diagnostics)}"));
     }
+
+    /// <summary>
+    /// The diagnostic for an expression that did not compile: the kind and place of its first problem, in the
+    /// file when the scalar is the expression's own text.
+    /// </summary>
+    /// <param name="scalar">The scalar the expression was written in.</param>
+    /// <param name="diagnostics">What compiling it found; not empty.</param>
+    /// <param name="message">The sentence to say it with.</param>
+    internal static SpecDiagnostic FailedExpression(SpecScalar scalar, IReadOnlyList<ExpressionDiagnostic> diagnostics, string message)
+        => new(diagnostics[0].AsSpecProblem(), diagnostics[0].PositionIn(scalar), message);
 
     /// <summary>Compiles <paramref name="attribute"/>; never throws.</summary>
     public static AttributePlan Compile(AttributeDefinition attribute) => new Builder(attribute).Build();
@@ -145,8 +156,8 @@ internal static class AttributeCompiler
     {
         private readonly TypeDefinition owner = attribute.Owner;
         private readonly SpecMap map = attribute.Source.Map;
-        private KsError? problem;
-        private KsError? unsupported;
+        private SpecDiagnostic? problem;
+        private SpecDiagnostic? unsupported;
         private bool hasRepeat;
 
         public AttributePlan Build()
@@ -161,25 +172,31 @@ internal static class AttributeCompiler
             {
                 // Read at wherever the stream happens to be: a position that depends on what was read
                 // before, which a lazy read has no answer to.
-                this.unsupported ??= KsError.Unsupported("an instance with no 'pos' (it would read wherever the stream was left)");
+                this.unsupported ??= new SpecDiagnostic(
+                    SpecProblem.UnsupportedFeature,
+                    attribute.Source.Position,
+                    KsError.Unsupported("an instance with no 'pos' (it would read wherever the stream was left)").Message);
             }
 
             if (attribute.IsValueInstance)
             {
                 foreach (var key in new[] { "size", "size-eos", "type", "pos", "io", "contents", "terminator", "process" })
                 {
-                    if (this.map.Find(key) is not null)
+                    if (this.map.FindEntry(key) is { } entry)
                     {
-                        this.Fail($"A value instance is computed, not read: it cannot have '{key}'.");
+                        this.Fail(SpecProblem.UnknownKey, entry.Key.Position, $"A value instance is computed, not read: it cannot have '{key}'.");
                     }
                 }
 
                 var compiled = attribute.GetValueCompilation();
-                this.problem ??= compiled.Problem is { } message ? KsError.Spec(message) : null;
+                this.problem ??= compiled.Problem;
+                this.CheckEnum(memberType);
                 return new AttributePlan
                 {
-                    Problem = this.problem,
-                    Unsupported = this.unsupported,
+                    Diagnostic = this.problem,
+                    Problem = this.ProblemError(),
+                    UnsupportedDiagnostic = this.unsupported,
+                    Unsupported = this.UnsupportedError(),
                     If = ifExpression,
                     Repeat = RepeatKind.None,
                     ValueExpression = compiled.Expression,
@@ -206,8 +223,10 @@ internal static class AttributeCompiler
             {
                 NeedsContext = ifExpression is not null || repeat != RepeatKind.None || valid is not null || position is not null
                     || stream is not null || process is not null || element is null || UsesExpressions(element),
-                Problem = this.problem,
-                Unsupported = this.unsupported,
+                Diagnostic = this.problem,
+                Problem = this.ProblemError(),
+                UnsupportedDiagnostic = this.unsupported,
+                Unsupported = this.UnsupportedError(),
                 If = ifExpression,
                 Repeat = repeat,
                 RepeatCount = repeatCount,
@@ -295,17 +314,13 @@ internal static class AttributeCompiler
             staticCount = -1;
             if (this.map.Find("repeat") is not { } node)
             {
-                if (this.map.Find("repeat-expr") is not null || this.map.Find("repeat-until") is not null)
-                {
-                    this.Fail("'repeat-expr' and 'repeat-until' need 'repeat' to say which kind of repeat it is.");
-                }
-
+                this.RejectKeys("'repeat-expr' and 'repeat-until' need 'repeat' to say which kind of repeat it is.", "repeat-expr", "repeat-until");
                 return RepeatKind.None;
             }
 
             if (node is not SpecScalar kind)
             {
-                this.Fail("'repeat' must be expr, until or eos.");
+                this.Fail(SpecProblem.WrongNodeKind, node.Position, "'repeat' must be expr, until or eos.");
                 return RepeatKind.None;
             }
 
@@ -314,11 +329,13 @@ internal static class AttributeCompiler
             switch (kind.Text)
             {
                 case "expr":
-                    count = this.Expression("repeat-expr", this.map.Find("repeat-expr"), scope, KsTypeKind.Integer);
                     if (this.map.Find("repeat-expr") is null)
                     {
-                        this.Fail("'repeat: expr' needs a 'repeat-expr'.");
+                        this.Fail(SpecProblem.MissingKey, kind.Position, "'repeat: expr' needs a 'repeat-expr'.");
                     }
+
+                    this.RejectKeys("'repeat: expr' counts its elements with 'repeat-expr', so it cannot have 'repeat-until'.", "repeat-until");
+                    count = this.Expression("repeat-expr", this.map.Find("repeat-expr"), scope, KsTypeKind.Integer);
 
                     if (count is not null && ConstantEvaluation.TryGetInteger(count, out var constant))
                     {
@@ -327,23 +344,38 @@ internal static class AttributeCompiler
 
                     return RepeatKind.Count;
                 case "until":
+                    if (this.map.Find("repeat-until") is null)
+                    {
+                        this.Fail(SpecProblem.MissingKey, kind.Position, "'repeat: until' needs a 'repeat-until'.");
+                    }
+
+                    this.RejectKeys("'repeat: until' ends on 'repeat-until', so it cannot have 'repeat-expr'.", "repeat-expr");
                     var elementType = this.ElementTypeForCondition();
                     until = this.Expression(
                         "repeat-until",
                         this.map.Find("repeat-until"),
                         new AttributeScope(this.owner, hasIndex: true, currentType: elementType),
                         KsTypeKind.Boolean);
-                    if (this.map.Find("repeat-until") is null)
-                    {
-                        this.Fail("'repeat: until' needs a 'repeat-until'.");
-                    }
-
                     return RepeatKind.Until;
                 case "eos":
+                    this.RejectKeys("'repeat: eos' reads to the end, so it has neither 'repeat-expr' nor 'repeat-until'.", "repeat-expr", "repeat-until");
                     return RepeatKind.ToEnd;
                 default:
-                    this.Fail($"'repeat: {kind.Text}' is not expr, until or eos.");
+                    this.Fail(SpecProblem.MalformedValue, kind.Position, $"'repeat: {kind.Text}' is not expr, until or eos.");
                     return RepeatKind.None;
+            }
+        }
+
+        /// <summary>Reports the first of <paramref name="keys"/> the attribute has, as a key the attribute's kind of repeat does not take.</summary>
+        private void RejectKeys(string message, params string[] keys)
+        {
+            foreach (var entry in this.map.Entries)
+            {
+                if (Array.IndexOf(keys, entry.Key.Text) >= 0)
+                {
+                    this.Fail(SpecProblem.UnknownKey, entry.Key.Position, message);
+                    return;
+                }
             }
         }
 
@@ -356,17 +388,7 @@ internal static class AttributeCompiler
         private ElementPlan? BuildElement(KsType elementType, AttributeScope scope, out EnumDefinition? enumDefinition)
         {
             enumDefinition = FindEnum(attribute);
-            if (this.map.FindScalar("enum") is { } enumKey)
-            {
-                if (enumDefinition is null)
-                {
-                    this.Fail($"The enum '{enumKey.Text}' is not defined here.");
-                }
-                else if (elementType.Kind != KsTypeKind.Enum)
-                {
-                    this.Fail($"An enum applies to a whole number, and '{attribute.Name}' is not one.");
-                }
-            }
+            this.CheckEnum(elementType);
 
             Shape? shape = null;
             SwitchPlan? switched = null;
@@ -376,19 +398,19 @@ internal static class AttributeCompiler
                     shape = new Shape { Kind = ShapeKind.Bytes, Type = KsType.Bytes, Text = "bytes" };
                     break;
                 case SpecScalar reference:
-                    shape = this.BuildShape(reference.Text, scope);
+                    shape = this.BuildShape(reference, scope);
                     break;
                 case SpecMap switchMap:
                     switched = this.BuildSwitch(switchMap, scope);
                     break;
                 default:
-                    this.Fail("'type' must be a type name or a switch-on with cases.");
+                    this.Fail(SpecProblem.WrongNodeKind, this.map.Find("type")!.Position, "'type' must be a type name or a switch-on with cases.");
                     break;
             }
 
             if (shape is { Kind: ShapeKind.Integer or ShapeKind.Float, Endian: Endian.Inherit, Width: > 1 } && this.owner.Endianness.Spec is null)
             {
-                this.Fail($"'{shape.Text}' has no byte order: give 'meta/endian', or write '{shape.Text}le' or '{shape.Text}be'.");
+                this.Fail(SpecProblem.MissingKey, this.map.Find("type")!.Position, $"'{shape.Text}' has no byte order: give 'meta/endian', or write '{shape.Text}le' or '{shape.Text}be'.");
             }
 
             // size, size-eos
@@ -409,7 +431,7 @@ internal static class AttributeCompiler
             {
                 if (sizeMode == SizeMode.Expression)
                 {
-                    this.Fail("'size' and 'size-eos' cannot both be given.");
+                    this.Fail(SpecProblem.MalformedValue, sizeEos.Position, "'size' and 'size-eos' cannot both be given.");
                 }
 
                 sizeMode = SizeMode.ToEnd;
@@ -455,6 +477,24 @@ internal static class AttributeCompiler
             };
         }
 
+        /// <summary>Checks the attribute's <c>enum</c>: that the enum is there, and that what it names numbers is a whole number.</summary>
+        private void CheckEnum(KsType elementType)
+        {
+            if (this.map.FindScalar("enum") is not { } enumKey)
+            {
+                return;
+            }
+
+            if (FindEnum(attribute) is null)
+            {
+                this.Fail(SpecProblem.UnknownEnum, enumKey.Position, $"The enum '{enumKey.Text}' is not defined here.");
+            }
+            else if (elementType.Kind != KsTypeKind.Enum)
+            {
+                this.Fail(SpecProblem.TypeMismatch, enumKey.Position, $"An enum applies to a whole number, and '{attribute.Name}' is not one.");
+            }
+        }
+
         private static bool AnyShape(SwitchPlan plan, ShapeKind first, ShapeKind second)
         {
             foreach (var shape in plan.Shapes)
@@ -478,21 +518,22 @@ internal static class AttributeCompiler
 
             if (shape.Kind == ShapeKind.Bytes && this.map.Find("terminator") is null)
             {
-                this.Fail("'bytes' needs 'size', 'size-eos' or a 'terminator'.");
+                this.Fail(SpecProblem.MissingKey, this.AttributeKeyPosition("type"), "'bytes' needs 'size', 'size-eos' or a 'terminator'.");
             }
 
             if (shape.Kind == ShapeKind.Str && this.map.Find("terminator") is null)
             {
-                this.Fail("'str' needs 'size', 'size-eos' or a 'terminator'; 'strz' is a string up to a zero.");
+                this.Fail(SpecProblem.MissingKey, this.AttributeKeyPosition("type"), "'str' needs 'size', 'size-eos' or a 'terminator'; 'strz' is a string up to a zero.");
             }
         }
 
-        private Shape? BuildShape(string text, AttributeScope scope)
+        private Shape? BuildShape(SpecScalar at, AttributeScope scope)
         {
+            var text = at.Text;
             var parsed = ExpressionParser.ParseReference(text);
             if (!parsed.Succeeded)
             {
-                this.Fail($"The type '{text}' does not parse: {EndianPlan.Describe(parsed.Diagnostics)}");
+                this.Fail(SpecProblem.ExpressionSyntax, at.Position, $"The type '{text}' does not parse: {EndianPlan.Describe(parsed.Diagnostics)}");
                 return null;
             }
 
@@ -518,7 +559,7 @@ internal static class AttributeCompiler
             var user = this.owner.LookUpType(parsed.Path);
             if (user is null)
             {
-                this.Fail(this.owner.Compiled.Source.Meta?.KsOpaqueTypes == true && parsed.Path.Count == 1
+                this.Fail(SpecProblem.UnknownType, at.Position, this.owner.Compiled.Source.Meta?.KsOpaqueTypes == true && parsed.Path.Count == 1
                     ? $"The opaque type '{parsed.Path[0]}' is not supplied."
                     : $"The type '{text}' is not defined here.");
                 return null;
@@ -532,7 +573,7 @@ internal static class AttributeCompiler
                     var compiled = KsExpression.Compile(ExpressionParser.Parse(text.Substring(argument.Offset, argument.Length)), scope);
                     if (!compiled.Succeeded)
                     {
-                        this.Fail($"An argument of '{text}' does not compile: {EndianPlan.Describe(compiled.Diagnostics)}");
+                        this.Fail(compiled.Diagnostics[0].AsSpecProblem(), at.Position, $"An argument of '{text}' does not compile: {EndianPlan.Describe(compiled.Diagnostics)}");
                         return null;
                     }
 
@@ -542,8 +583,20 @@ internal static class AttributeCompiler
 
             if (arguments.Count != user.Params.Count)
             {
-                this.Fail($"The type '{user.Name}' takes {user.Params.Count} parameter(s) and '{text}' gives {arguments.Count}.");
+                this.Fail(SpecProblem.WrongArguments, at.Position, $"The type '{user.Name}' takes {user.Params.Count} parameter(s) and '{text}' gives {arguments.Count}.");
                 return null;
+            }
+
+            for (var i = 0; i < arguments.Count; i++)
+            {
+                if (!user.Params[i].Accepts(arguments[i].ResultType))
+                {
+                    this.Fail(
+                        SpecProblem.TypeMismatch,
+                        at.Position,
+                        $"Argument {i + 1} of '{text}' is {arguments[i].ResultType}, and the parameter '{user.Params[i].Name}' of '{user.Name}' is {user.Params[i].GetParamType()}.");
+                    return null;
+                }
             }
 
             return new Shape { Kind = ShapeKind.User, Type = KsType.UserTypeOf(user), User = user, Arguments = [.. arguments], Text = text };
@@ -592,16 +645,31 @@ internal static class AttributeCompiler
 
         private SwitchPlan? BuildSwitch(SpecMap switchMap, AttributeScope scope)
         {
+            foreach (var entry in switchMap.Entries)
+            {
+                if (entry.Key.Text is not ("switch-on" or "cases") && !entry.IsExtension)
+                {
+                    this.Fail(SpecProblem.UnknownKey, entry.Key.Position, $"'{entry.Key.Text}' is not a key of a switch; it has 'switch-on' and 'cases'.");
+                    return null;
+                }
+            }
+
             var on = this.Expression("switch-on", switchMap.Find("switch-on"), scope, kind: null);
             if (switchMap.Find("switch-on") is null)
             {
-                this.Fail("A switch needs a 'switch-on'.");
+                this.Fail(SpecProblem.MissingKey, switchMap.Position, "A switch needs a 'switch-on'.");
+                return null;
+            }
+
+            if (switchMap.Find("cases") is null)
+            {
+                this.Fail(SpecProblem.MissingKey, switchMap.Position, "A switch needs 'cases'.");
                 return null;
             }
 
             if (switchMap.Find("cases") is not SpecMap cases)
             {
-                this.Fail("A switch needs 'cases'.");
+                this.Fail(SpecProblem.WrongNodeKind, switchMap.Find("cases")!.Position, "A switch's 'cases' is a map from what it matches to a type.");
                 return null;
             }
 
@@ -618,11 +686,11 @@ internal static class AttributeCompiler
             {
                 if (entry.Content is not SpecScalar caseType)
                 {
-                    this.Fail($"The case '{entry.Key.Text}' must name a type.");
+                    this.Fail(SpecProblem.WrongNodeKind, entry.Content.Position, $"The case '{entry.Key.Text}' must name a type.");
                     return null;
                 }
 
-                var shape = this.BuildShape(caseType.Text, scope);
+                var shape = this.BuildShape(caseType, scope);
                 if (shape is null)
                 {
                     return null;
@@ -637,6 +705,12 @@ internal static class AttributeCompiler
                 var key = this.Expression("a case key", entry.Key, caseScope, kind: null);
                 if (key is null)
                 {
+                    return null;
+                }
+
+                if (!ExpressionChecker.CanBeEqual(on.ResultType, key.ResultType))
+                {
+                    this.Fail(SpecProblem.TypeMismatch, entry.Key.Position, $"The case '{entry.Key.Text}' is {key.ResultType}, which cannot be compared with what the switch is on, {on.ResultType}.");
                     return null;
                 }
 
@@ -660,7 +734,7 @@ internal static class AttributeCompiler
             {
                 if (element is not SpecScalar scalar)
                 {
-                    this.Fail("'contents' holds bytes and strings.");
+                    this.Fail(SpecProblem.WrongNodeKind, element.Position, "'contents' holds bytes and strings.");
                     return null;
                 }
 
@@ -668,7 +742,7 @@ internal static class AttributeCompiler
                 {
                     if (number < 0 || number > 255)
                     {
-                        this.Fail($"'contents' holds bytes, and {number} is not one.");
+                        this.Fail(SpecProblem.OutOfRange, scalar.Position, $"'contents' holds bytes, and {number} is not one.");
                         return null;
                     }
 
@@ -696,7 +770,7 @@ internal static class AttributeCompiler
             switch (node)
             {
                 case SpecScalar shortForm:
-                    this.AddCheck(checks, ValidKind.Equal, "_ == ({0})", shortForm.Text, scope);
+                    this.AddCheck(checks, ValidKind.Equal, "_ == ({0})", shortForm, scope);
                     break;
                 case SpecMap valid:
                     foreach (var entry in valid.Entries)
@@ -704,16 +778,16 @@ internal static class AttributeCompiler
                         switch (entry.Key.Text)
                         {
                             case "eq" when entry.Content is SpecScalar eq:
-                                this.AddCheck(checks, ValidKind.Equal, "_ == ({0})", eq.Text, scope);
+                                this.AddCheck(checks, ValidKind.Equal, "_ == ({0})", eq, scope);
                                 break;
                             case "min" when entry.Content is SpecScalar min:
-                                this.AddCheck(checks, ValidKind.AtLeast, "_ >= ({0})", min.Text, scope);
+                                this.AddCheck(checks, ValidKind.AtLeast, "_ >= ({0})", min, scope);
                                 break;
                             case "max" when entry.Content is SpecScalar max:
-                                this.AddCheck(checks, ValidKind.AtMost, "_ <= ({0})", max.Text, scope);
+                                this.AddCheck(checks, ValidKind.AtMost, "_ <= ({0})", max, scope);
                                 break;
                             case "expr" when entry.Content is SpecScalar expr:
-                                this.AddCheck(checks, ValidKind.Expression, "({0})", expr.Text, scope);
+                                this.AddCheck(checks, ValidKind.Expression, "({0})", expr, scope);
                                 break;
                             case "any-of" when entry.Content is SpecList anyOf:
                                 var alternatives = new StringBuilder();
@@ -721,23 +795,29 @@ internal static class AttributeCompiler
                                 {
                                     if (option is not SpecScalar alternative)
                                     {
-                                        this.Fail("'valid/any-of' holds expressions.");
+                                        this.Fail(SpecProblem.WrongNodeKind, option.Position, "'valid/any-of' holds expressions.");
                                         continue;
                                     }
 
+                                    // Each alternative is checked alone first, so a problem is at its own line.
+                                    this.AddCheck(new List<ValidCheck>(), ValidKind.Equal, "_ == ({0})", alternative, scope);
                                     alternatives.Append(alternatives.Length == 0 ? string.Empty : " or ");
                                     alternatives.Append(CultureInfo.InvariantCulture, $"(_ == ({alternative.Text}))");
                                 }
 
-                                this.AddCheck(checks, ValidKind.AnyOf, "{0}", alternatives.ToString(), scope);
+                                this.AddCheck(checks, ValidKind.AnyOf, "{0}", anyOf, scope, alternatives.ToString());
                                 break;
                             case "in-enum" when entry.Content is SpecScalar flag && flag.TryGetBoolean(out var wanted):
-                                if (wanted)
+                                if (!wanted)
+                                {
+                                    this.Fail(SpecProblem.MalformedValue, flag.Position, "'valid/in-enum' is only ever true: leave 'valid' out to check nothing.");
+                                }
+                                else
                                 {
                                     inEnum = elementType.EnumDefinition as EnumDefinition;
                                     if (inEnum is null)
                                     {
-                                        this.Fail("'valid/in-enum' applies to an attribute with an enum.");
+                                        this.Fail(SpecProblem.MissingKey, flag.Position, "'valid/in-enum' applies to an attribute with an enum.");
                                     }
                                     else
                                     {
@@ -749,7 +829,7 @@ internal static class AttributeCompiler
                             default:
                                 if (!entry.IsExtension)
                                 {
-                                    this.Fail($"'valid/{entry.Key.Text}' is not a check ('eq', 'min', 'max', 'any-of', 'expr' or 'in-enum').");
+                                    this.Fail(SpecProblem.UnknownKey, entry.Key.Position, $"'valid/{entry.Key.Text}' is not a check ('eq', 'min', 'max', 'any-of', 'expr' or 'in-enum').");
                                 }
 
                                 break;
@@ -758,26 +838,28 @@ internal static class AttributeCompiler
 
                     break;
                 default:
-                    this.Fail("'valid' is an expression or a map of checks.");
+                    this.Fail(SpecProblem.WrongNodeKind, node.Position, "'valid' is an expression or a map of checks.");
                     break;
             }
 
             return new ValidationPlan { Checks = [.. checks], InEnum = inEnum };
         }
 
-        private void AddCheck(List<ValidCheck> checks, ValidKind kind, string template, string text, AttributeScope scope)
+        /// <summary>Compiles one check, written in <paramref name="written"/>; <paramref name="text"/> is what goes in the template when it is not the node's own text.</summary>
+        private void AddCheck(List<ValidCheck> checks, ValidKind kind, string template, SpecNode written, AttributeScope scope, string? text = null)
         {
+            text ??= ((SpecScalar)written).Text;
             var source = template.Replace("{0}", text, StringComparison.Ordinal);
             var compiled = KsExpression.Compile(source, scope);
             if (!compiled.Succeeded)
             {
-                this.Fail($"'valid' ({text}): {EndianPlan.Describe(compiled.Diagnostics)}");
+                this.Fail(compiled.Diagnostics[0].AsSpecProblem(), written.Position, $"'valid' ({text}): {EndianPlan.Describe(compiled.Diagnostics)}");
                 return;
             }
 
             if (compiled.Expression!.ResultType.Kind != KsTypeKind.Boolean)
             {
-                this.Fail($"'valid' ({text}) must be a boolean.");
+                this.Fail(SpecProblem.TypeMismatch, written.Position, $"'valid' ({text}) must be a boolean.");
                 return;
             }
 
@@ -793,14 +875,14 @@ internal static class AttributeCompiler
 
             if (node is not SpecScalar text)
             {
-                this.Fail("'process' is the name of a processor, with its arguments in brackets.");
+                this.Fail(SpecProblem.WrongNodeKind, node.Position, "'process' is the name of a processor, with its arguments in brackets.");
                 return null;
             }
 
             var parsed = ExpressionParser.ParseReference(text.Text);
             if (!parsed.Succeeded)
             {
-                this.Fail($"'process: {text.Text}' does not parse: {EndianPlan.Describe(parsed.Diagnostics)}");
+                this.Fail(SpecProblem.ExpressionSyntax, text.Position, $"'process: {text.Text}' does not parse: {EndianPlan.Describe(parsed.Diagnostics)}");
                 return null;
             }
 
@@ -810,7 +892,7 @@ internal static class AttributeCompiler
                 var compiled = KsExpression.Compile(ExpressionParser.Parse(text.Text.Substring(argument.Offset, argument.Length)), scope);
                 if (!compiled.Succeeded)
                 {
-                    this.Fail($"An argument of 'process: {text.Text}' does not compile: {EndianPlan.Describe(compiled.Diagnostics)}");
+                    this.Fail(compiled.Diagnostics[0].AsSpecProblem(), text.Position, $"An argument of 'process: {text.Text}' does not compile: {EndianPlan.Describe(compiled.Diagnostics)}");
                     return null;
                 }
 
@@ -826,7 +908,7 @@ internal static class AttributeCompiler
                 "zlib" => ProcessorKind.Zlib,
                 _ => ProcessorKind.Custom,
             };
-            if (!this.CheckProcessArguments(name, kind, arguments))
+            if (!this.CheckProcessArguments(text, name, kind, arguments))
             {
                 return null;
             }
@@ -834,7 +916,7 @@ internal static class AttributeCompiler
             return new ProcessPlan { Kind = kind, Name = name, Arguments = [.. arguments] };
         }
 
-        private bool CheckProcessArguments(string name, ProcessorKind kind, List<KsExpression> arguments)
+        private bool CheckProcessArguments(SpecScalar at, string name, ProcessorKind kind, List<KsExpression> arguments)
         {
             var wanted = kind switch
             {
@@ -844,19 +926,19 @@ internal static class AttributeCompiler
             };
             if (arguments.Count != wanted)
             {
-                this.Fail($"'process: {name}' takes {wanted} argument(s), not {arguments.Count}.");
+                this.Fail(SpecProblem.WrongArguments, at.Position, $"'process: {name}' takes {wanted} argument(s), not {arguments.Count}.");
                 return false;
             }
 
             if (kind == ProcessorKind.Xor && arguments[0].ResultType.Kind is not (KsTypeKind.Integer or KsTypeKind.Bytes))
             {
-                this.Fail($"The key of 'process: xor' is an integer or a byte array, not {arguments[0].ResultType}.");
+                this.Fail(SpecProblem.TypeMismatch, at.Position, $"The key of 'process: xor' is an integer or a byte array, not {arguments[0].ResultType}.");
                 return false;
             }
 
             if (kind is ProcessorKind.RotateLeft or ProcessorKind.RotateRight && arguments[0].ResultType.Kind != KsTypeKind.Integer)
             {
-                this.Fail($"The amount of 'process: {name}' is an integer, not {arguments[0].ResultType}.");
+                this.Fail(SpecProblem.TypeMismatch, at.Position, $"The amount of 'process: {name}' is an integer, not {arguments[0].ResultType}.");
                 return false;
             }
 
@@ -889,7 +971,10 @@ internal static class AttributeCompiler
 
             if (!scalar.TryGetInteger(out var number) || number < 0 || number > 255)
             {
-                this.Fail($"'{key}' is a byte (0..255).");
+                this.Fail(
+                    scalar.TryGetInteger(out _) ? SpecProblem.OutOfRange : SpecProblem.MalformedValue,
+                    scalar.Position,
+                    $"'{key}' is a byte (0..255).");
                 return -1;
             }
 
@@ -908,7 +993,7 @@ internal static class AttributeCompiler
                 return flag;
             }
 
-            this.Fail($"'{key}' is true or false.");
+            this.Fail(SpecProblem.MalformedValue, scalar.Position, $"'{key}' is true or false.");
             return otherwise;
         }
 
@@ -919,23 +1004,23 @@ internal static class AttributeCompiler
                 return null;
             }
 
-            if (node is not SpecScalar scalar)
+            if (node is not SpecScalar { IsNull: false } scalar)
             {
-                this.Fail($"'{what}' must be a single expression.");
+                this.Fail(SpecProblem.WrongNodeKind, node.Position, $"'{what}' must be a single expression.");
                 return null;
             }
 
             var compiled = KsExpression.Compile(scalar.Text, scope);
             if (!compiled.Succeeded)
             {
-                this.Fail($"'{what}' ({scalar.Text}) of '{attribute.Name}': {EndianPlan.Describe(compiled.Diagnostics)}");
+                this.Fail(FailedExpression(scalar, compiled.Diagnostics, $"'{what}' ({scalar.Text}) of '{attribute.Name}': {EndianPlan.Describe(compiled.Diagnostics)}"));
                 return null;
             }
 
             var expression = compiled.Expression!;
             if (kind is { } expected && expression.ResultType.Kind != expected)
             {
-                this.Fail($"'{what}' ({scalar.Text}) of '{attribute.Name}' must be {Describe(expected)}, not {expression.ResultType}.");
+                this.Fail(SpecProblem.TypeMismatch, scalar.Position, $"'{what}' ({scalar.Text}) of '{attribute.Name}' must be {Describe(expected)}, not {expression.ResultType}.");
                 return null;
             }
 
@@ -950,6 +1035,19 @@ internal static class AttributeCompiler
             _ => kind.ToString(),
         };
 
-        private void Fail(string message) => this.problem ??= KsError.Spec(message);
+        private KsError? ProblemError() => this.problem is null ? null : KsError.Spec(this.problem.Message);
+
+        private KsError? UnsupportedError() => this.unsupported is null ? null : KsError.Unsupported(UnsupportedFeatureOf(this.unsupported));
+
+        /// <summary>The feature a diagnostic of <see cref="SpecProblem.UnsupportedFeature"/> names: its message without the closing words.</summary>
+        private static string UnsupportedFeatureOf(SpecDiagnostic diagnostic)
+            => diagnostic.Message.EndsWith(" is not supported yet.", StringComparison.Ordinal) ? diagnostic.Message[..^" is not supported yet.".Length] : diagnostic.Message;
+
+        /// <summary>Where the attribute's <paramref name="key"/> is, or the attribute when it has none.</summary>
+        private SpecPosition AttributeKeyPosition(string key) => this.map.FindEntry(key)?.Key.Position ?? attribute.Source.Position;
+
+        private void Fail(SpecProblem kind, SpecPosition at, string message) => this.Fail(new SpecDiagnostic(kind, at, message));
+
+        private void Fail(SpecDiagnostic diagnostic) => this.problem ??= diagnostic;
     }
 }

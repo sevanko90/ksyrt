@@ -339,8 +339,8 @@ internal sealed class ExpressionChecker(IExpressionScope scope, List<ExpressionD
 
     private BoundNode? CheckCast(CastSyntax cast)
     {
-        var target = this.Check(cast.Target);
         var type = this.ResolveType(cast.TargetType);
+        var target = this.Check(cast.Target);
         if (target is null || type is null)
         {
             return null;
@@ -513,24 +513,30 @@ internal sealed class ExpressionChecker(IExpressionScope scope, List<ExpressionD
         return this.Report(ExpressionProblem.TypeMismatch, binary.OperatorOffset, SymbolOf(op).Length, $"'{SymbolOf(op)}' cannot be applied to {BoundNode.Describe(a)} and {BoundNode.Describe(b)}.");
     }
 
+    /// <summary>Whether a value of type <paramref name="a"/> can be tested equal to one of type <paramref name="b"/>, as a switch's case keys are against what it switches on.</summary>
+    /// <param name="a">The type switched on.</param>
+    /// <param name="b">The type of a case key.</param>
+    internal static bool CanBeEqual(KsType a, KsType b)
+        => a.Kind == KsTypeKind.Any || b.Kind == KsTypeKind.Any || DomainOf(a, b, ordering: false) is not null;
+
+    private static ComparisonDomain? DomainOf(KsType a, KsType b, bool ordering) => (a.Kind, b.Kind) switch
+    {
+        (KsTypeKind.Integer, KsTypeKind.Integer) => ComparisonDomain.Integers,
+        (KsTypeKind.Integer or KsTypeKind.Float, KsTypeKind.Integer or KsTypeKind.Float) => ComparisonDomain.Floats,
+        (KsTypeKind.String, KsTypeKind.String) => ComparisonDomain.Strings,
+        (KsTypeKind.Bytes, KsTypeKind.Bytes) => ComparisonDomain.Bytes,
+        (KsTypeKind.Boolean, KsTypeKind.Boolean) when !ordering => ComparisonDomain.Booleans,
+        (KsTypeKind.Enum, KsTypeKind.Enum) when !ordering && ReferenceEquals(a.EnumDefinition, b.EnumDefinition) => ComparisonDomain.Enums,
+        _ => null,
+    };
+
     private BoundNode? CheckComparison(BinarySyntax binary, BoundNode left, BoundNode right)
     {
         var a = left.Type;
         var b = right.Type;
         var op = binary.Operator;
         var ordering = op is not (BinaryOperator.Equal or BinaryOperator.NotEqual);
-        ComparisonDomain? domain = (a.Kind, b.Kind) switch
-        {
-            (KsTypeKind.Integer, KsTypeKind.Integer) => ComparisonDomain.Integers,
-            (KsTypeKind.Integer or KsTypeKind.Float, KsTypeKind.Integer or KsTypeKind.Float) => ComparisonDomain.Floats,
-            (KsTypeKind.String, KsTypeKind.String) => ComparisonDomain.Strings,
-            (KsTypeKind.Bytes, KsTypeKind.Bytes) => ComparisonDomain.Bytes,
-            (KsTypeKind.Boolean, KsTypeKind.Boolean) when !ordering => ComparisonDomain.Booleans,
-            (KsTypeKind.Enum, KsTypeKind.Enum) when !ordering && ReferenceEquals(a.EnumDefinition, b.EnumDefinition) => ComparisonDomain.Enums,
-            _ => null,
-        };
-
-        if (domain is { } chosen)
+        if (DomainOf(a, b, ordering) is { } chosen)
         {
             return new ComparisonNode(binary.Offset, binary.Length, op, chosen, left, right);
         }

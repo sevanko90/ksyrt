@@ -164,4 +164,4 @@ internal sealed class AttributeDefinition
 /// <summary>A value instance's expression compiled, or why it did not.</summary>
 /// <param name="Expression">The expression; null when it did not compile.</param>
 /// <param name="Problem">Why it did not; null when it did.</param>
-internal sealed record ValueInstanceCompilation(KsExpression? Expression, string? Problem);
+internal sealed record ValueInstanceCompilation(KsExpression? Expression, SpecDiagnostic? Problem);
