@@ -141,6 +141,26 @@ public class BudgetTests
     }
 
     [Fact]
+    public void ANodeFoundThroughAPendingParent_ResolvesWhenTheParentDoes()
+    {
+        using var tree = OpenedSpec.Over(Spec, Bytes());
+        var budget = new KsBudget(1 << 20, steps: 4);
+        var length = tree.Root.Budgeted(budget)["items"][20]["len"];
+
+        Assert.Equal(KsNodeStatus.Pending, length.Status);
+        Assert.Equal("/items/20/len", length.Path);
+        var tries = 0;
+        while (length.Status == KsNodeStatus.Pending && ++tries < 1_000)
+        {
+            budget.Refill();
+        }
+
+        Assert.Equal(KsNodeStatus.Ready, length.Status);
+        Assert.Equal(20 % 5, length.AsInteger());
+        Assert.Equal(tree.Root["items"][20]["len"], length);
+    }
+
+    [Fact]
     public void AnUnbudgetedNode_IsNeverPending()
     {
         using var tree = OpenedSpec.Over(Spec, Bytes());

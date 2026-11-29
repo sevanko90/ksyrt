@@ -59,6 +59,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     /// <summary>The attribute's or instance's name; the type's name for the root. An element has its array's name.</summary>
     public string Name => this.holder switch
     {
+        UnresolvedChild waiting => waiting.Name,
         KsTree t => t.Compiled.Root.Name,
         KsObject owner => this.MemberOf(owner).Name,
         KsArray array => array.Attribute.Name,
@@ -80,6 +81,8 @@ public readonly struct KsNode : IEquatable<KsNode>
             using var metered = KsBudget.Install(this.budget);
             switch (this.holder)
             {
+                case UnresolvedChild waiting:
+                    return waiting.TryResolve(out var resolved) ? resolved.Kind : KsNodeKind.Unknown;
                 case KsTree:
                     return KsNodeKind.Object;
                 case KsObject owner:
@@ -101,6 +104,8 @@ public readonly struct KsNode : IEquatable<KsNode>
         {
             switch (this.holder)
             {
+                case UnresolvedChild waiting:
+                    return waiting.TryResolve(out var resolved) ? resolved.TypeText : "any";
                 case KsTree t:
                     return t.Compiled.Root.Name;
                 case KsObject owner:
@@ -148,6 +153,8 @@ public readonly struct KsNode : IEquatable<KsNode>
             using var metered = KsBudget.Install(this.budget);
             switch (this.holder)
             {
+                case UnresolvedChild waiting:
+                    return waiting.TryResolve(out var resolved) ? resolved.Range : KsRange.None;
                 case KsTree t:
                     return new KsRange(t.Start, -1, 0, -1);
                 case KsObject owner:
@@ -221,6 +228,8 @@ public readonly struct KsNode : IEquatable<KsNode>
         {
             switch (this.holder)
             {
+                case UnresolvedChild waiting:
+                    return waiting.Parent.Path + "/" + waiting.Name;
                 case KsTree:
                     return string.Empty;
                 case KsObject owner:
@@ -241,6 +250,11 @@ public readonly struct KsNode : IEquatable<KsNode>
         get
         {
             using var metered = KsBudget.Install(this.budget);
+            if (this.holder is UnresolvedChild waiting)
+            {
+                return waiting.TryResolve(out var resolved) ? resolved.ChildCount : 0;
+            }
+
             var owner = this.TryGetObject();
             return owner is null ? 0 : owner.Definition.Seq.Count + owner.Definition.Instances.Count;
         }
@@ -264,6 +278,11 @@ public readonly struct KsNode : IEquatable<KsNode>
             }
 
             var owner = this.TryGetObject();
+            if (owner is null && this.IsStillWaiting())
+            {
+                return new KsNode(this.tree, new UnresolvedChild(this, name, 0), 0, this.budget);
+            }
+
             if (owner is not null)
             {
                 var attribute = owner.Definition.FindAttribute(name);
@@ -296,12 +315,22 @@ public readonly struct KsNode : IEquatable<KsNode>
             if (this.Kind == KsNodeKind.Array)
             {
                 var array = this.TryGetArray();
+                if (array is null && this.IsStillWaiting())
+                {
+                    return new KsNode(this.tree, new UnresolvedChild(this, null, index), 0, this.budget);
+                }
+
                 return array is null
                     ? new KsNode(this.tree, new MissingMember(index.ToString(CultureInfo.InvariantCulture), "The array is not there."), 0, this.budget)
                     : new KsNode(this.tree, array, index, this.budget);
             }
 
             var owner = this.TryGetObject();
+            if (owner is null && this.IsStillWaiting())
+            {
+                return new KsNode(this.tree, new UnresolvedChild(this, null, index), 0, this.budget);
+            }
+
             if (owner is null || index < 0 || index >= owner.Definition.Seq.Count + owner.Definition.Instances.Count)
             {
                 return new KsNode(this.tree, new MissingMember(index.ToString(CultureInfo.InvariantCulture), "There is no such child."), 0, this.budget);
@@ -321,6 +350,11 @@ public readonly struct KsNode : IEquatable<KsNode>
     {
         count = 0;
         using var metered = KsBudget.Install(this.budget);
+        if (this.holder is UnresolvedChild waiting)
+        {
+            return waiting.TryResolve(out var resolved) && resolved.TryGetCount(out count);
+        }
+
         var array = this.TryGetArray();
         return array is not null && array.TryGetCount(out count, out _) == ArrayStatus.Done;
     }
@@ -330,6 +364,11 @@ public readonly struct KsNode : IEquatable<KsNode>
     {
         get
         {
+            if (this.holder is UnresolvedChild waiting)
+            {
+                return waiting.TryResolve(out var resolved) ? resolved.ElementsFound : (0, false);
+            }
+
             var array = this.TryGetArray();
             return array is null ? (0, false) : array.Progress;
         }
@@ -356,6 +395,10 @@ public readonly struct KsNode : IEquatable<KsNode>
 
         switch (this.holder)
         {
+            case UnresolvedChild waiting:
+                return waiting.TryResolve(out var found)
+                    ? found.ReadValue()
+                    : waiting.Parent.ReadValue().Status == ExpressionStatus.Pending ? KsEvaluation.Pending : KsEvaluation.Incomplete;
             case KsTree t:
                 return KsEvaluation.Done(KsValue.FromObject(t.RootObject));
             case KsObject owner:
@@ -416,13 +459,16 @@ public readonly struct KsNode : IEquatable<KsNode>
 
     /// <summary>Whether <paramref name="other"/> is the same place in the same tree.</summary>
     public bool Equals(KsNode other)
-        => ReferenceEquals(this.tree, other.tree) && ReferenceEquals(this.holder, other.holder) && this.position == other.position;
+        => ReferenceEquals(this.tree, other.tree)
+           && (this.holder is UnresolvedChild || other.holder is UnresolvedChild
+               ? this.Path == other.Path
+               : ReferenceEquals(this.holder, other.holder) && this.position == other.position);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is KsNode other && this.Equals(other);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => HashCode.Combine(this.tree, this.holder, this.position);
+    public override int GetHashCode() => this.holder is UnresolvedChild ? this.Path.GetHashCode(StringComparison.Ordinal) : HashCode.Combine(this.tree, this.holder, this.position);
 
     /// <summary>The node's path and type, for debugging.</summary>
     public override string ToString() => $"{this.Path} : {this.TypeText}";
@@ -434,6 +480,9 @@ public readonly struct KsNode : IEquatable<KsNode>
     public static bool operator !=(KsNode left, KsNode right) => !left.Equals(right);
 
     internal KsBudget? Budget => this.budget;
+
+    /// <summary>Whether this node's own value is not there yet - pending or incomplete, not failed - so its children cannot be found yet but will be.</summary>
+    private bool IsStillWaiting() => this.ReadValue().Status is ExpressionStatus.Pending or ExpressionStatus.Incomplete;
 
     /// <summary>This node with <paramref name="meter"/> installed as its budget, which <see cref="Budgeted"/> does not allow for the unlimited one.</summary>
     internal KsNode Metered(KsBudget meter) => this.tree is null ? default : new KsNode(this.tree, this.holder!, this.position, meter);
@@ -511,6 +560,11 @@ public readonly struct KsNode : IEquatable<KsNode>
 
     internal KsObject? TryGetObject()
     {
+        if (this.holder is UnresolvedChild waiting)
+        {
+            return waiting.TryResolve(out var resolved) ? resolved.TryGetObject() : null;
+        }
+
         if (this.tree is null || this.tree.IsDisposed)
         {
             return null;
@@ -532,6 +586,11 @@ public readonly struct KsNode : IEquatable<KsNode>
 
     internal KsArray? TryGetArray()
     {
+        if (this.holder is UnresolvedChild waiting)
+        {
+            return waiting.TryResolve(out var resolved) ? resolved.TryGetArray() : null;
+        }
+
         if (this.tree is null || this.tree.IsDisposed || this.holder is not KsObject owner)
         {
             return null;
@@ -632,6 +691,15 @@ public readonly struct KsNode : IEquatable<KsNode>
 
         switch (this.holder)
         {
+            case UnresolvedChild waiting:
+                if (!waiting.TryResolve(out var found))
+                {
+                    status = waiting.Parent.ReadValue().Status == ExpressionStatus.Pending ? KsNodeStatus.Pending : KsNodeStatus.Incomplete;
+                    return;
+                }
+
+                found.Examine(out status, out error);
+                return;
             case MissingMember missing:
                 status = KsNodeStatus.Failed;
                 error = KsError.Spec(missing.Message);
@@ -780,6 +848,25 @@ public readonly struct KsNode : IEquatable<KsNode>
 
         var placement = member.IsInstance ? owner.PlaceInstance(member) : owner.PlaceSeq(member.Index);
         return RangeOf(placement);
+    }
+
+    /// <summary>
+    /// A child of a node whose own value is still pending or incomplete: found once the node is, so
+    /// a host can write <c>root.Budgeted(b)["a"][3]["c"]</c> and ask the result - which says pending
+    /// until the path resolves, rather than being failed for good.
+    /// </summary>
+    private sealed class UnresolvedChild(KsNode parent, string? name, long index)
+    {
+        public KsNode Parent { get; } = parent;
+
+        public string Name { get; } = name ?? index.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>The node this stands for, once its parent has resolved; false while it has not.</summary>
+        public bool TryResolve(out KsNode node)
+        {
+            node = name is not null ? this.Parent[name] : this.Parent[index];
+            return node.holder is not UnresolvedChild;
+        }
     }
 
     /// <summary>What a name that is not a member stands for: a node that is failed, with the reason.</summary>

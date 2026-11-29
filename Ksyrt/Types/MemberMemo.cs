@@ -62,6 +62,31 @@ internal sealed class InstanceSite(KsStream stream, long startBits)
     public long StartBits { get; } = startBits;
 }
 
+/// <summary>
+/// A cache that makes a new object for every element and remembers only the last: what the
+/// look-back walk of an array places with, because it keeps the objects of the last few elements
+/// (a window) and so cannot move one object along as a plain walk does.
+/// </summary>
+/// <param name="attribute">The attribute whose elements the objects are.</param>
+internal sealed class FreshChildren(Attributes.AttributeDefinition attribute) : IChildCache
+{
+    /// <summary>The object made last.</summary>
+    public KsObject? Last { get; private set; }
+
+    /// <inheritdoc/>
+    public Attributes.AttributeDefinition Attribute { get; } = attribute;
+
+    /// <inheritdoc/>
+    public KsObject? FindChild(long index) => this.Last is { } last && last.ElementIndex == index ? last : null;
+
+    /// <inheritdoc/>
+    public KsObject AddChild(long index, KsObject child)
+    {
+        this.Last = child;
+        return child;
+    }
+}
+
 /// <summary>A placement kept in a memo: boxed once, when it is published.</summary>
 internal sealed class PlacementBox(Placement kept)
 {

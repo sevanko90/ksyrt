@@ -80,9 +80,15 @@ public sealed class KsBudget
     /// </summary>
     internal static Scope Install(KsBudget? budget)
     {
-        var scope = new Scope(active);
-        active = budget is null || ReferenceEquals(budget, Unlimited) ? null : budget;
-        return scope;
+        var wanted = budget is null || ReferenceEquals(budget, Unlimited) ? null : budget;
+        var before = active;
+        if (ReferenceEquals(before, wanted))
+        {
+            return new Scope(before, changed: false);
+        }
+
+        active = wanted;
+        return new Scope(before, changed: true);
     }
 
     /// <summary>Charges one step to the thread's budget; false (and nothing done) when it has none left.</summary>
@@ -113,9 +119,15 @@ public sealed class KsBudget
     }
 
     /// <summary>Puts the previous budget back when disposed.</summary>
-    internal readonly struct Scope(KsBudget? previous) : IDisposable
+    internal readonly struct Scope(KsBudget? previous, bool changed) : IDisposable
     {
         /// <summary>Restores the budget that was installed before.</summary>
-        public void Dispose() => active = previous;
+        public void Dispose()
+        {
+            if (changed)
+            {
+                active = previous;
+            }
+        }
     }
 }

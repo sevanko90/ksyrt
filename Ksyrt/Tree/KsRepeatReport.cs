@@ -61,7 +61,7 @@ public static class KsRepeatAnalysis
         var plan = attribute.GetPlan();
         if (plan.Repeat != Attributes.RepeatKind.None)
         {
-            into.Add(new KsRepeatReport(path, attribute.Name, RepeatAnalysis.AccessOf(plan), LookBackKind.None));
+            into.Add(new KsRepeatReport(path, attribute.Name, RepeatAnalysis.AccessOf(plan), attribute.GetLookBack().Kind));
         }
     }
 }

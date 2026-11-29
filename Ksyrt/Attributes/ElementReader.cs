@@ -394,7 +394,7 @@ internal static class ElementReader
     /// stream when the attribute has a size, over the stream itself from where the element starts
     /// when it has not. Null with <paramref name="stopped"/> when its arguments could not be evaluated.
     /// </summary>
-    private static KsObject? GetChild(KsObject owner, ElementPlan element, Shape shape, KsStream io, in Placement placement, EvaluationContext context, IChildCache children, long index, out Placement? stopped)
+    internal static KsObject? GetChild(KsObject owner, ElementPlan element, Shape shape, KsStream io, in Placement placement, EvaluationContext context, IChildCache children, long index, out Placement? stopped)
     {
         stopped = null;
         var existing = children.FindChild(index);

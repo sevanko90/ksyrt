@@ -69,6 +69,14 @@ public class MemoPublicationTests
         "<Tail>k__BackingField",
         "<NextStart>k__BackingField",
         "<Reached>k__BackingField",
+        "<Window>k__BackingField",
+        "<StepBase>k__BackingField",
+        "<StepStarts>k__BackingField",
+        "<StepFilled>k__BackingField",
+
+        // KsArray.forwardMark: a monotone hint of how far a forward pass has evaluated, advanced with Interlocked.CompareExchange and read
+        // with Volatile.Read; a stale value only means evaluated elements are looked at again, whose memos are published.
+        "KsArray.forwardMark",
     };
 
     [Fact]

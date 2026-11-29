@@ -43,7 +43,7 @@ internal enum ArrayStatus : byte
 /// walk of a block per <see cref="BlockSize"/> rows. Element <i>i</i> is found from checkpoint
 /// <c>i / BlockSize</c> and at most <c>BlockSize - 1</c> placements forward.</para>
 /// </summary>
-internal sealed class KsArray : IExpressionArray, IChildCache
+internal sealed partial class KsArray : IExpressionArray, IChildCache
 {
     /// <summary>How many elements a checkpoint covers: the walk records where every <c>BlockSize</c>th element starts.</summary>
     public const int BlockSize = 1024;
@@ -61,6 +61,8 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     private readonly KsStream io;
     private readonly long startBits;
     private readonly bool isArithmetic;
+    private readonly LookBackInfo lookBack;
+    private long forwardMark;
     private ConcurrentDictionary<long, KsObject>? children;
     private CountMemo? count;
     private Walk? walk;
@@ -77,6 +79,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         this.io = io;
         this.startBits = startBits;
         this.isArithmetic = plan.Repeat == RepeatKind.Count && this.element.FixedBits >= 0;
+        this.lookBack = attribute.GetLookBack();
     }
 
     /// <summary>The attribute this is the array of.</summary>
@@ -136,6 +139,11 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     /// <inheritdoc/>
     public KsEvaluation ElementAt(long index)
     {
+        if (this.lookBack.Kind != LookBackKind.None && !this.isArithmetic)
+        {
+            return this.LookBackElement(index);
+        }
+
         var state = this.ReadElement(index, out var value, out var error);
         return KsObject.ToEvaluation(state, value, error);
     }
@@ -235,6 +243,14 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         }
         else
         {
+            if (walking is { StepStarts: { } stepStarts } stepping && ReferenceEquals(stepping.Array, this)
+                && index >= stepping.StepBase && index <= stepping.StepBase + stepping.StepFilled)
+            {
+                // Asked from inside the block this thread is stepping through, about an element it has placed.
+                start = stepStarts[index - stepping.StepBase];
+                goto Placed;
+            }
+
             var status = this.Advance(index, long.MaxValue, out var snapshot);
             if (index < snapshot.Count)
             {
@@ -264,6 +280,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             }
         }
 
+    Placed:
         var context = new EvaluationContext(this.owner, start) { Index = index };
         placement = ElementReader.Place(this.owner, this.plan, this.element, this.io, start, context, this, index);
         switch (placement.State)
@@ -612,6 +629,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         snapshot = current;
         var checkpoints = current.Checkpoints;
         var tail = current.Tail;
+        var states = current.States ?? (this.lookBack.IsAccelerated ? new LookBackState?[Math.Max(16, checkpoints.Length)] : null);
         var reached = current.Count;
         var next = current.NextStart;
         var end = ArrayWalkEnd.Open;
@@ -639,7 +657,19 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         }
 
         var context = new EvaluationContext(this.owner, this.startBits);
-        var walkChildren = new TransientChildren(this.Attribute);
+        IChildCache walkChildren = this.lookBack.IsAccelerated ? new FreshChildren(this.Attribute) : new TransientChildren(this.Attribute);
+        LookBackWindow? window = null;
+        if (this.lookBack.IsAccelerated)
+        {
+            var seeded = this.SeedWindow(current.Window, out window);
+            if (seeded != ArrayStatus.Done)
+            {
+                return seeded;
+            }
+
+            progress.Window = window;
+        }
+
         while (end == ArrayWalkEnd.Open && reached <= wanted && next < stopBits)
         {
             var start = next;
@@ -738,6 +768,24 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 finished = condition.Result.AsBoolean();
             }
 
+            if (window is not null)
+            {
+                var stepped = this.StepWindow(window, reached, placement, context, walkChildren, out var windowError);
+                if (stepped is ArrayStatus.Incomplete or ArrayStatus.Pending)
+                {
+                    stoppedForBytes = stepped == ArrayStatus.Incomplete;
+                    stoppedForBudget = stepped == ArrayStatus.Pending;
+                    break;
+                }
+
+                if (stepped == ArrayStatus.Failed)
+                {
+                    end = ArrayWalkEnd.Failed;
+                    failure = windowError;
+                    break;
+                }
+            }
+
             next = placement.EndBits;
             reached++;
             var slot = (int)(reached & (BlockSize - 1));
@@ -755,6 +803,16 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 }
 
                 checkpoints[block] = next;
+                if (states is not null)
+                {
+                    if (block >= states.Length)
+                    {
+                        Array.Resize(ref states, Math.Max(16, states.Length * 2));
+                    }
+
+                    states[block] = window!.Capture(reached, next, this.lookBack.ValueSlots.Length);
+                }
+
                 tail = new long[BlockSize + 1];
                 tail[0] = next;
             }
@@ -769,7 +827,11 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             }
         }
 
-        var reachedWalk = new Walk(checkpoints, reached, next, tail, end, failure, failedInside);
+        var reachedWalk = new Walk(checkpoints, reached, next, tail, end, failure, failedInside)
+        {
+            States = states,
+            Window = window?.Capture(reached, next, this.lookBack.ValueSlots.Length),
+        };
         snapshot = end == ArrayWalkEnd.Failed && KsObject.IsTransient(failure) ? reachedWalk : this.Publish(reachedWalk);
         if (snapshot.End != ArrayWalkEnd.Open)
         {
@@ -823,11 +885,16 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             return ArrayStatus.Failed;
         }
 
+        var first = blockIndex << 10;
+        var partial = Volatile.Read(ref this.stepping);
+        var made = partial is not null && partial.Index == blockIndex ? partial.Starts : new long[BlockSize + 1];
+        var done = partial is not null && partial.Index == blockIndex ? partial.Filled : 0;
+        // A question an element's own expression asks about an element of this block this thread has placed is answered from here.
+        var progress = new InProgress(this, walked) { StepBase = first, StepStarts = made, StepFilled = done };
+        var outer = walking;
+        walking = progress;
         try
         {
-            var partial = Volatile.Read(ref this.stepping);
-            var made = partial is not null && partial.Index == blockIndex ? partial.Starts : new long[BlockSize + 1];
-            var done = partial is not null && partial.Index == blockIndex ? partial.Filled : 0;
             if (done == 0)
             {
                 made[0] = walked.Checkpoints[blockIndex];
@@ -836,7 +903,6 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             var at = made[done];
             var context = new EvaluationContext(this.owner, at);
             var stepChildren = new TransientChildren(this.Attribute);
-            var first = blockIndex << 10;
             var result = ArrayStatus.Done;
             for (var j = done; j < BlockSize; j++)
             {
@@ -864,6 +930,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 at = placement.EndBits;
                 made[j + 1] = at;
                 done = j + 1;
+                progress.StepFilled = done;
             }
 
             if (result != ArrayStatus.Done)
@@ -878,6 +945,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         }
         finally
         {
+            walking = outer;
             KsObject.Leave();
         }
     }
@@ -936,6 +1004,16 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         public long Reached { get; set; } = from.Count;
 
         public long NextStart { get; set; } = from.NextStart;
+
+        /// <summary>The look-back window of the walk, for a question about an element it has just placed.</summary>
+        public LookBackWindow? Window { get; set; }
+
+        /// <summary>For stepping through a block: where its first element is, the starts found, and how many elements have been placed.</summary>
+        public long StepBase { get; set; }
+
+        public long[]? StepStarts { get; set; }
+
+        public int StepFilled { get; set; }
     }
 
     private sealed class CountMemo(long number, KsError? error)
@@ -959,6 +1037,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     /// <summary>The starts of the <see cref="BlockSize"/> elements of one block, and where the next block starts.</summary>
     private sealed class Block(long index, long[] starts, int filled = BlockSize)
     {
+        /// <summary>For an array with a constant look-back: what each element's looked-back value instances held, <c>ValueSlots.Length</c> to an element; null otherwise.</summary>
+        public ValueMemo[]? Values { get; init; }
+
         public long Index { get; } = index;
 
         public long[] Starts { get; } = starts;
@@ -977,6 +1058,12 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     /// </summary>
     internal sealed class Walk(long[] checkpoints, long count, long nextStart, long[] tail, ArrayWalkEnd end, KsError? error, bool failedInside = false)
     {
+        /// <summary>For an array with a constant look-back: what the elements before <c>Count</c> that later ones read held, so a walk can resume.</summary>
+        public LookBackState? Window { get; init; }
+
+        /// <summary>For an array with a constant look-back: that, at each checkpoint (the entry for checkpoint <c>k</c> is at <c>k</c>).</summary>
+        public LookBackState?[]? States { get; init; }
+
         public bool FailedInside { get; } = failedInside;
 
         public long[] Checkpoints { get; } = checkpoints;
