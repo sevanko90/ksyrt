@@ -1620,7 +1620,7 @@ one is refused by Gatekeeper until its quarantine flag is removed. Argonaut (the
    the job unless it says `Accepted` (on failure print `notarytool log`). A bare binary cannot be
    stapled, so Gatekeeper finds the ticket online the first time a quarantined copy runs - once,
    and only for a copy that came through a browser or a client that quarantines what it unpacks.
-   The install scripts' copies are never quarantined.
+   The MCP install scripts' copies are never quarantined.
 6. **Release** the notarised binary as before, and add `osx-x64` to the matrix (Intel Macs; it
    cross-publishes on the macOS runner, which also signs it). Drop the README's `xattr`
    workaround once it ships.
@@ -1630,7 +1630,7 @@ one is refused by Gatekeeper until its quarantine flag is removed. Argonaut (the
 #### Windows
 
 Argonaut does not sign for Windows, so there is nothing to copy. An unsigned `.exe` from a browser
-gets SmartScreen's "Windows protected your PC" (More info, Run anyway); from the install script it
+gets SmartScreen's "Windows protected your PC" (More info, Run anyway); from the MCP install script it
 gets nothing. Signing is optional for the first release: Azure Trusted Signing is the cheap route
 (a monthly fee, no hardware token; `signtool` or the `azure/trusted-signing-action` in the
 `server` job on the Windows RIDs, after publish and before the `Published` tests), and
@@ -1640,18 +1640,19 @@ SmartScreen's warning fades as the signed binary gains reputation. Decide before
 #### Installing: one line, from the repository
 
 The release publishes `SHA256SUMS` (one `sha256sum` line per binary, made in the release job from
-the downloaded artifacts) beside the binaries, and two scripts at the repository's root install the
-latest release, or the version given:
+the downloaded artifacts) beside the binaries, and two scripts at the repository's root install
+the MCP server - only `ksyrt-mcp`, not the library, which is a NuGet package - from the latest
+release, or the version given:
 
-- **`install.sh`** (macOS, Linux; POSIX `sh`, needs `curl` or `wget`):
-  `curl -fsSL https://raw.githubusercontent.com/sevanko90/ksyrt/main/install.sh | sh`.
+- **`install-mcp.sh`** (macOS, Linux; POSIX `sh`, needs `curl` or `wget`):
+  `curl -fsSL https://raw.githubusercontent.com/sevanko90/ksyrt/main/install-mcp.sh | sh`.
   Finds the platform from `uname -s`/`uname -m` (osx-arm64, osx-x64, linux-x64, linux-arm64;
   anything else is a clear error naming the release page), downloads the binary and `SHA256SUMS`
   from the release, checks the hash (`shasum -a 256` on macOS, `sha256sum` on Linux) and stops on a
-  mismatch, installs to `${KSYRT_INSTALL_DIR:-$HOME/.local/bin}/ksyrt-mcp` with no `sudo`, says
+  mismatch, installs to `${KSYRT_MCP_INSTALL_DIR:-$HOME/.local/bin}/ksyrt-mcp` with no `sudo`, says
   if that folder is not on `PATH`, and runs `ksyrt-mcp --version` to prove it starts.
-- **`install.ps1`** (Windows PowerShell 5.1 and PowerShell 7):
-  `irm https://raw.githubusercontent.com/sevanko90/ksyrt/main/install.ps1 | iex`.
+- **`install-mcp.ps1`** (Windows PowerShell 5.1 and PowerShell 7):
+  `irm https://raw.githubusercontent.com/sevanko90/ksyrt/main/install-mcp.ps1 | iex`.
   Picks win-x64 or win-arm64 from `RuntimeInformation.OSArchitecture`, downloads with
   `Invoke-WebRequest` (so no Mark of the Web), checks the hash with `Get-FileHash`, installs to
   `$env:LOCALAPPDATA\Programs\ksyrt-mcp\ksyrt-mcp.exe`, adds that folder to the user's `PATH`
