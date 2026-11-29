@@ -735,7 +735,7 @@ Each step ends with its tests passing and the package usable for what it covers.
    usage example (below), a first package release. The README's quick start (reading values,
    with a nested and repeated example), browsing a file in a UI, and custom processors are in already, run by `Tree/ReadmeTests`; the README stays that short, and
    everything else is the API's documentation comments. Left of the example below: the read 1 GB
-   into a sparse file through a counting input.
+   into a sparse file through a counting input. Designed in "Step 7 in detail" below.
 8. **Kaitai Struct 2.0**, once 2.0 reaches beta (its integer rules are still work in progress in
    the alpha, so building against them earlier would be built twice). `KsLanguage.V2` end to end
    as "Language versions" describes: the enum syntax, the integer typing rules in the checker and
@@ -1152,6 +1152,127 @@ otherwise give.
 - **2.0**: a 2.0-form enum and `ks-version: 2.0` each give the one diagnostic and nothing else.
 - **Benchmarks**: reading through a xor view per megabyte, and a zlib decode per megabyte; the
   view allocates one block per 64 KB and nothing per read.
+
+### Step 7 in detail: complete
+
+Steps 1 to 6 built the language. Step 7 holds Ksyrt to the reference compiler on real formats,
+closes the lists, and ships a first release. In order:
+
+**1. The `formats_err` checks.** Of the suite's 156 broken specs, 45 give their diagnostic now
+(32 structural from step 2, 13 parse errors from step 3). The rest are errors of types,
+expressions and values: a comparison of a string with an integer, an unknown member, a bad
+argument count, a value instance cycle, an enum value out of range. The checker over resolved
+names (step 4) sees all of them, but they are reported only when the attribute is compiled,
+which is lazy.
+
+- **`KsySpec.Check()`** (in `Types`, as an extension like `AnalyseRepeats`) compiles every
+  attribute and instance of every type eagerly and returns the diagnostics. Loading stays lazy
+  and cheap. Check is what a host's "validate spec" button, or a test, calls. Each diagnostic
+  carries the position of the key at fault, as structural ones already do.
+- **A pass list, as for conformance**: `Conformance/formats_err_passing.txt` lists the specs
+  whose expected error (the comment at the top of each file) Ksyrt reports, matched by the
+  error's meaning, not its wording. The compiler's messages are its own, so each case maps to a
+  `SpecProblem`, and the test checks the problem and the line. A case that starts passing must be
+  listed, and one that stops passing fails, as with `passing.txt`.
+- The aim is every case. Any left over go on a written list with a reason (below), e.g. a
+  check that only Scala's type system makes.
+- The three import-parameter cases step 6 found (argument types against imported parameters)
+  are part of this.
+
+**2. The `ksdump`-shaped JSON writer** (`Dump`):
+
+```csharp
+public static class KsDump
+{
+    public static void Write(KsNode node, Utf8JsonWriter writer, KsDumpOptions? options = null);
+}
+```
+
+- **The shape is `ksdump`'s** (Kaitai's visualizer, run as `ksdump --format json`), worked out
+  from the references in item 3, not guessed. That covers objects as members in `seq` order then
+  instances, arrays, integers, floats, strings, bytes, enums, and what happens with an absent `if`.
+  The visualizer is GPLv3: its output is data and may be committed, but its source is not
+  ported.
+- **It streams.** It writes as it walks, with no tree built in memory and no LINQ. It reads
+  through the node it is given, so a budgeted node dumps under that budget. In the dump, a pending
+  or incomplete node is a marker (`KsDumpOptions` names it) and a failed node is its error.
+  `ksdump` stops at the first exception, which Ksyrt never throws, so a reference that ends in an
+  error is compared up to that point.
+- Memory: a dump looks at everything, so the objects it reaches are kept as for any read.
+  Dumping a multi-GB file is the host's choice, and the doc comment says what it costs.
+
+**3. The gallery and its references.**
+
+- **Formats**: a chosen set from `kaitai_struct_formats`, vendored into
+  `Ksyrt.Tests/Gallery/formats` with each file's licence recorded in `Gallery/README.md`. Only
+  permissively licensed ones (CC0, MIT, BSD, Apache, Unlicense) are taken. The set covers the
+  language's breadth rather than counting files: `zip`, `gzip`, `png`, `gif`, `bmp`, `ico`,
+  `wav`, `elf`, `microsoft_pe`, `mach_o`, `sqlite3`, `quicktime_mov`, `avi`, `ogg`, `tar` if
+  present, and the `common/` types they import. Swap any that are not permissive for one that is.
+- **Samples**: small files (a few KB each) made by ordinary tools in the container: `zip`,
+  `gzip`, ImageMagick, `sox`, `gcc` for ELF, a Python script for SQLite. Each is made by a
+  committed script with fixed inputs, so they can be rebuilt. They are committed as data.
+- **References**: `tools/gallery-reference/` holds a `Dockerfile` (the compiler's release
+  `.deb`, Ruby, the `kaitai-struct-visualizer` gem) and a script that, for each format and sample,
+  writes `Gallery/reference/<format>/<sample>.json` with `ksdump --format json`. It is run by
+  hand, never in the build, and never in CI. The GPL tools stay in the container. The JSON, the
+  samples, and the compiler and visualizer versions used are committed.
+- **The agreement test** dumps each sample with Ksyrt and compares it with the reference,
+  structurally: member order, values, and floats bit for bit. A difference fails, unless it is
+  listed in `Gallery/differences.txt` with a reason. The list is expected to stay short, and
+  every entry is a place where Ksyrt differs on purpose, or a bug in the reference.
+- **Lazy equals eager** gains the gallery cases, with random budgets settled to the end as for
+  conformance.
+
+**4. Robustness.** For every gallery format and sample:
+
+- **Truncated**: the sample cut at 64 points, the ends and random ones from a fixed seed.
+- **Corrupted**: the sample with bytes flipped at random (fixed seed, 64 variants).
+- **Random**: 64 random inputs of the sample's length.
+- Each is dumped twice:
+  - **unbudgeted**: it must finish, and nothing may throw;
+  - **under a small budget, refilled until done**: it must make progress, settling a node a
+    budget cannot finish, and give the same dump as the unbudgeted one.
+- Plus a growing input that reveals the sample in random steps: every intermediate dump is a
+  prefix-consistent mix of done, incomplete and pending, and the final one equals the settled
+  dump.
+- A case that hangs is a bug. Repeats are bounded by the input, but a `repeat: expr` with a huge
+  count over a short input must end at the input's end, as an error, not by looping. Each case
+  runs under a test timeout.
+
+**5. Benchmarks.** Added to the existing ones:
+
+- a full dump of each gallery sample;
+- `Locate` into the middle of a 1 GB synthetic `zip`-like input;
+- opening a gallery spec (load and first read), which a host pays per file type.
+
+Each step 5 benchmark (`ReadBenchmarks`) is run before and after the step on the same job, and
+any change outside noise is explained.
+
+**6. The README, finished.**
+
+- **What is not supported**: an opaque type read by host code, a `process:` on a `contents`
+  attribute if it remains so, the `ks-debug` conformance case, and every `formats_err` case and
+  gallery difference left on a list, each with a line saying why.
+- **Where Ksyrt differs from the compiled runtimes**: it never throws (an error is on its
+  node); it reads lazily (a `seq` attribute is read when asked, so an error past the first one
+  does not hide what comes before it); `_io.pos` in an instance is defined by the spec, not by
+  read order; and decoding is capped.
+- **The usage example's last piece**, from "The README's usage example" below: the read 1 GB into
+  a sparse file through a counting input, as a test. On Windows the file is explicitly marked
+  sparse.
+
+**7. A first release.** `0.1.0`:
+
+- The CI workflow gains a job on a `v*` tag that packs without a version suffix and publishes to
+  GitHub Packages.
+- `CHANGELOG.md` gets its first entry.
+- The package's README, licence and notices are checked in the `.nupkg`.
+- Pushing the tag is the user's decision, not the implementer's.
+
+"Complete" means what the Steps list says. Every conformance and `formats_err` case is passing or
+on a written list with a reason, the gallery agrees with the reference or each difference is
+listed, and the laziness, lazy-equals-eager and robustness tests hold.
 
 ### The README's usage example
 
