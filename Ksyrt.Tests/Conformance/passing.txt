@@ -169,6 +169,8 @@ process_coerce_bytes
 process_coerce_switch
 process_coerce_usertype1
 process_coerce_usertype2
+process_custom
+process_custom_no_args
 process_repeat_bytes
 process_repeat_usertype
 process_repeat_usertype_dynarg_custom
@@ -296,3 +298,5 @@ valid_optional_id
 valid_short
 valid_switch
 yaml_ints
+zlib_surrounded
+zlib_with_header_78

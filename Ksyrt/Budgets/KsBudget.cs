@@ -26,6 +26,7 @@ public sealed class KsBudget
     private long bytesLeft;
     private long stepsLeft;
     private bool refused;
+    private bool settling;
 
     /// <summary>A budget of <paramref name="bytesRead"/> bytes read and <paramref name="steps"/> steps.</summary>
     /// <param name="bytesRead">How many bytes of the input the queries through it may read; never negative.</param>
@@ -52,6 +53,16 @@ public sealed class KsBudget
     /// <summary>Whether the thread's work is metered at all: some budget other than <see cref="Unlimited"/> is installed.</summary>
     internal static KsBudget? Active => active;
 
+    /// <summary>
+    /// Whether work that cannot be done a little at a time - decoding a buffer - may run on this
+    /// thread: when no budget meters it (the work is unbudgeted) or when it is a settle's, which is
+    /// the host's background work. Under a budget a host made it comes back pending instead.
+    /// </summary>
+    internal static bool MayRunToCompletion => active is null || active.settling;
+
+    /// <summary>The event that ends the thread's unbudgeted work, which a settle sets; never fires when the thread has no settle.</summary>
+    internal static CancellationToken StoppingNow => active?.Stopping ?? default;
+
     /// <summary>The event that ends unbudgeted work in a settle; default for a budget a host made.</summary>
     internal CancellationToken Stopping { get; private init; }
 
@@ -72,7 +83,7 @@ public sealed class KsBudget
     }
 
     /// <summary>A meter that never runs out but stops work when <paramref name="stopping"/> fires.</summary>
-    internal static KsBudget Stoppable(CancellationToken stopping) => new(long.MaxValue, long.MaxValue) { Stopping = stopping };
+    internal static KsBudget Stoppable(CancellationToken stopping) => new(long.MaxValue, long.MaxValue) { Stopping = stopping, settling = true };
 
     /// <summary>
     /// Makes <paramref name="budget"/> the one the calling thread's work is charged to, until the

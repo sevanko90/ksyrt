@@ -96,12 +96,38 @@ internal static class ProcessedStreams
             var rawLength = ElementReader.ValueLengthOf(element, shape, io.Input, placement);
             made = ProcessedStream.Of(new DecodingView(io.Input, placement.StartByte, rawLength, transform) { Source = source });
         }
+        else if (!KsBudget.MayRunToCompletion)
+        {
+            // A budgeted query never starts a decode: it is pending until a settle (or an unbudgeted read) has made it.
+            error = null;
+            return ValueState.Pending;
+        }
         else
         {
-            made = ProcessedStream.Failed(ProcessPlan.Failed("buffered processors are not supported yet"));
+            var rawLength = ElementReader.ValueLengthOf(element, shape, io.Input, placement);
+            made = BufferedDecoding.Decode(decoder!, io.Input, placement.StartByte, rawLength, owner.Tree.Options, source, KsBudget.StoppingNow);
+            if (made is null)
+            {
+                error = null;
+                return ValueState.Pending;
+            }
         }
 
-        made = children.KeepProcessed(index, made);
+        var kept = children.KeepProcessed(index, made);
+        if (made.Decoded is SpilledBuffer spilled)
+        {
+            // The decode that was kept hands its spill buffer to the tree; one that lost a race gives its own back.
+            if (ReferenceEquals(kept, made))
+            {
+                owner.Tree.KeepSpill(spilled.Buffer);
+            }
+            else
+            {
+                spilled.Buffer.Dispose();
+            }
+        }
+
+        made = kept;
         error = null;
         return ValueState.Done;
     }

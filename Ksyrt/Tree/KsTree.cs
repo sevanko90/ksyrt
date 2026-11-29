@@ -21,6 +21,7 @@ namespace Ksyrt.Tree;
 public sealed class KsTree : IDisposable
 {
     private int disposed;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<Processing.ISpillBuffer> spills = new();
     private StructureWalk? walk;
     private readonly KsIndexSnapshot? adopted;
 
@@ -151,9 +152,22 @@ public sealed class KsTree : IDisposable
 
     /// <summary>
     /// Ends the tree: its nodes answer that it was disposed, from here on. Releases nothing of the
-    /// input, which is the host's. Safe to call more than once.
+    /// input, which is the host's, and disposes the spill buffers it opened. Safe to call more than once.
     /// </summary>
-    public void Dispose() => Interlocked.Exchange(ref this.disposed, 1);
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref this.disposed, 1) == 0)
+        {
+            // The buffers the store opened for this tree's decoded attributes are Ksyrt's, so they go with it.
+            while (this.spills.TryDequeue(out var buffer))
+            {
+                buffer.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Takes a spill buffer a decode made and published: the tree disposes it when it is.</summary>
+    internal void KeepSpill(Processing.ISpillBuffer buffer) => this.spills.Enqueue(buffer);
 }
 
 /// <summary>Opening a spec over an input.</summary>
