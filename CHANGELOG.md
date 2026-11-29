@@ -4,7 +4,7 @@ All notable changes to Ksyrt are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Ksyrt follows
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.0]
+## [0.1.0] - 2026-11-29
 
 The first release: a Kaitai Struct runtime for .NET that reads a format by interpreting its `.ksy`
 file, lazily, over inputs of many gigabytes.
