@@ -15,6 +15,9 @@ Built for inputs of many gigabytes:
 - **Bring your own bytes.** It reads through `IBinaryInput` - a memory-mapped file, an array, a
   download still arriving.
 
+Its first consumer is [Argonaut](https://github.com/sevanko90/Argonaut), a viewer and editor for
+multi-GB files, where it is being built into the hex view to show a file's structure.
+
 Status: first release, 0.1. It reads the language as Kaitai Struct has it up to 0.11 (2.0 is planned),
 with what is left out listed under "What is not supported" below. The plan is [docs/plan.md](docs/plan.md).
 
