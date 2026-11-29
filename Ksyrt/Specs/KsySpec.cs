@@ -19,8 +19,9 @@ public sealed class KsySpec
     private KsySpec[] directImports = [];
     private KsySpec[]? allImports;
 
-    private KsySpec(SpecMap document, SpecType root, IReadOnlyList<SpecDiagnostic> diagnostics)
+    private KsySpec(SpecMap document, SpecType root, IReadOnlyList<SpecDiagnostic> diagnostics, bool sawEnum)
     {
+        this.LanguageSource = root.Meta?.KsVersion is not null ? KsLanguageSource.Declared : sawEnum ? KsLanguageSource.Inferred : KsLanguageSource.Assumed;
         this.Document = document;
         this.Root = root;
         this.Diagnostics = diagnostics;
@@ -64,6 +65,15 @@ public sealed class KsySpec
             return known;
         }
     }
+
+    /// <summary>
+    /// The language the spec is read as. Always <see cref="KsLanguage.V1"/> for now: a spec in 2.0's
+    /// language loads with a <see cref="SpecProblem.UnsupportedLanguage"/> diagnostic and is read as 1.x.
+    /// </summary>
+    public KsLanguage Language => KsLanguage.V1;
+
+    /// <summary>Where <see cref="Language"/> came from: <c>meta/ks-version</c>, the form of an enum, or the assumption that a spec is 1.x.</summary>
+    public KsLanguageSource LanguageSource { get; }
 
     /// <summary>The identity the resolver gave this spec when it imported it; null for the spec that was loaded.</summary>
     public string? Identity { get; private set; }
@@ -233,7 +243,8 @@ public sealed class KsySpec
     private static KsySpec Structure(SpecNode? document, List<SpecDiagnostic> diagnostics)
     {
         var cutShort = diagnostics.Exists(static diagnostic => diagnostic.Problem == SpecProblem.YamlSyntax);
-        var root = new SpecStructureReader(diagnostics).ReadRoot(document, cutShort);
-        return new KsySpec(root.Map, root, [.. diagnostics]);
+        var reader = new SpecStructureReader(diagnostics);
+        var root = reader.ReadRoot(document, cutShort);
+        return new KsySpec(root.Map, root, [.. diagnostics], reader.SawEnum);
     }
 }

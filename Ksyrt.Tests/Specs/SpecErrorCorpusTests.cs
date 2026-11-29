@@ -33,6 +33,7 @@ public class SpecErrorCorpusTests
         { "meta_bad_endian_cases.ksy", SpecProblem.MalformedValue, 9, 10 },
         { "meta_bad_endian.ksy", SpecProblem.MalformedValue, 6, 11 },
         { "meta_bad_id.ksy", SpecProblem.InvalidName, 5, 7 },
+        { "meta_high_ks_version.ksy", SpecProblem.UnsupportedLanguage, 6, 15 },
         { "meta_bad_id2.ksy", SpecProblem.InvalidName, 5, 7 },
         { "meta_bad_id3.ksy", SpecProblem.InvalidName, 5, 7 },
         { "meta_bad_key.ksy", SpecProblem.UnknownKey, 6, 3 },

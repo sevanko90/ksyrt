@@ -45,6 +45,9 @@ public enum SpecProblem
     /// <summary>A scalar of the right kind whose text is not allowed, such as <c>endian: middle</c>.</summary>
     MalformedValue,
 
+    /// <summary>The spec is in Kaitai Struct 2.0's language (<c>ks-version</c> 2 or above, or an enum with <c>type</c> and <c>values</c>), which is not supported yet. Reported once, in place of the unknown-key errors it would otherwise give.</summary>
+    UnsupportedLanguage,
+
     /// <summary>A <c>meta/imports</c> entry no spec could be found for: there is no resolver, or it has none by that name.</summary>
     ImportNotFound,
 }
