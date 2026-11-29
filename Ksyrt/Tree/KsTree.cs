@@ -24,9 +24,11 @@ public sealed class KsTree : IDisposable
     private StructureWalk? walk;
     private readonly KsIndexSnapshot? adopted;
 
-    internal KsTree(CompiledSpec compiled, IBinaryInput input, long start, KsIndexSnapshot? kept = null)
+    internal KsTree(CompiledSpec compiled, IBinaryInput input, long start, ReadOptions options)
     {
         this.Compiled = compiled;
+        this.Options = options;
+        var kept = options.KeptIndex;
         if (kept is not null && kept.Start == start && kept.SpecFingerprint == compiled.Fingerprint)
         {
             this.adopted = kept;
@@ -91,7 +93,7 @@ public sealed class KsTree : IDisposable
 
     /// <summary>
     /// What this tree's walks have found so far, as plain immutable data a host may keep as long as
-    /// it likes and hand to <see cref="KsySpecOpening.Open(Specs.KsySpec, IBinaryInput, long, KsIndexSnapshot?)"/> over the same bytes:
+    /// it likes and hand to <see cref="KsySpecOpening.Open(Specs.KsySpec, IBinaryInput, long, ReadOptions)"/> as <see cref="ReadOptions.KeptIndex"/> over the same bytes:
     /// the checkpoints of every array on the kept spine that has been walked, and how each walk
     /// ended. Reads nothing and does no work; call it after the walk has run (or part way: a walk
     /// still open resumes where it was). Nothing to dispose.
@@ -140,6 +142,9 @@ public sealed class KsTree : IDisposable
 
     internal CompiledSpec Compiled { get; }
 
+    /// <summary>What this read was opened with.</summary>
+    internal ReadOptions Options { get; }
+
     internal KsObject RootObject { get; }
 
     internal bool IsDisposed => Volatile.Read(ref this.disposed) != 0;
@@ -163,7 +168,7 @@ public static class KsySpecOpening
     /// </summary>
     /// <param name="spec">The spec to read with.</param>
     /// <param name="input">The bytes to read; not released by the tree.</param>
-    public static KsTree Open(this KsySpec spec, IBinaryInput input) => spec.Open(input, at: 0);
+    public static KsTree Open(this KsySpec spec, IBinaryInput input) => spec.Open(input, at: 0, DefaultOptions);
 
     /// <summary>
     /// Opens <paramref name="spec"/> over <paramref name="input"/> with the top-level type starting
@@ -173,24 +178,37 @@ public static class KsySpecOpening
     /// <param name="spec">The spec to read with.</param>
     /// <param name="input">The bytes to read; not released by the tree.</param>
     /// <param name="at">Where the format starts, from the start of the input; never negative.</param>
-    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at) => spec.Open(input, at, null);
+    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at) => spec.Open(input, at, DefaultOptions);
 
     /// <summary>
-    /// As <see cref="Open(KsySpec, IBinaryInput, long)"/>, taking up the walks an earlier tree kept
-    /// (<see cref="KsTree.DetachIndex"/>) so this one does not walk again. A snapshot made by another
-    /// spec, or for a format that started elsewhere, is ignored - <see cref="KsTree.AdoptedIndex"/>
-    /// says which - and one for the same spec is trusted: that the bytes are the same is the host's to
-    /// know (Argonaut keys it by origin and checks the origin's version). Reads nothing.
+    /// Opens <paramref name="spec"/> over <paramref name="input"/> from its start with
+    /// <paramref name="options"/>: the cap and store for decoded bytes, the custom processors, and
+    /// the walks an earlier tree kept (<see cref="ReadOptions.KeptIndex"/>).
+    /// </summary>
+    /// <param name="spec">The spec to read with.</param>
+    /// <param name="input">The bytes to read; not released by the tree.</param>
+    /// <param name="options">What belongs to this read; shared by any number of opens.</param>
+    public static KsTree Open(this KsySpec spec, IBinaryInput input, ReadOptions options) => spec.Open(input, at: 0, options);
+
+    /// <summary>
+    /// As <see cref="Open(KsySpec, IBinaryInput, long)"/> with <paramref name="options"/>. A
+    /// <see cref="ReadOptions.KeptIndex"/> made by another spec, or for a format that started
+    /// elsewhere, is ignored - <see cref="KsTree.AdoptedIndex"/> says which - and one for the same spec
+    /// is trusted: that the bytes are the same is the host's to know (Argonaut keys it by origin and
+    /// checks the origin's version). Reads nothing.
     /// </summary>
     /// <param name="spec">The spec to read with.</param>
     /// <param name="input">The bytes to read; not released by the tree.</param>
     /// <param name="at">Where the format starts, from the start of the input; never negative.</param>
-    /// <param name="kept">A snapshot from an earlier tree over the same bytes; null for none.</param>
-    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at, KsIndexSnapshot? kept)
+    /// <param name="options">What belongs to this read; shared by any number of opens.</param>
+    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at, ReadOptions options)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(options);
         ArgumentOutOfRangeException.ThrowIfNegative(at);
-        return new KsTree(CompiledSpec.For(spec), input, at, kept);
+        return new KsTree(CompiledSpec.For(spec), input, at, options);
     }
+
+    private static ReadOptions DefaultOptions { get; } = new();
 }

@@ -54,7 +54,7 @@ public class IndexSnapshotTests
         Assert.Equal(2, snapshot.ArrayCount);
 
         var input = new CountingInput(new MemoryInput(bytes));
-        using var tree = spec.Open(input, at: 0, kept: snapshot);
+        using var tree = spec.Open(input, at: 0, new ReadOptions { KeptIndex = snapshot });
 
         Assert.True(tree.AdoptedIndex);
         Assert.True(tree.Root["items"].TryGetCount(out var count));
@@ -77,7 +77,7 @@ public class IndexSnapshotTests
         var found = first.Root["items"].ElementsFound.Found;
         Assert.InRange(found, 1, 49_999);
 
-        using var second = spec.Open(new MemoryInput(bytes), 0, first.DetachIndex());
+        using var second = spec.Open(new MemoryInput(bytes), 0, new ReadOptions { KeptIndex = first.DetachIndex() });
 
         Assert.Equal((found, false), second.Root["items"].ElementsFound);
         Assert.True(second.Root["items"].TryGetCount(out var count));
@@ -92,8 +92,8 @@ public class IndexSnapshotTests
         var snapshot = Walked(spec, bytes);
         var other = OpenedSpec.Load(Spec.Replace("id: r,", "id: r2,", StringComparison.Ordinal));
 
-        using var differentSpec = other.Open(new MemoryInput(bytes), 0, snapshot);
-        using var differentStart = spec.Open(new MemoryInput(bytes), 1, snapshot);
+        using var differentSpec = other.Open(new MemoryInput(bytes), 0, new ReadOptions { KeptIndex = snapshot });
+        using var differentStart = spec.Open(new MemoryInput(bytes), 1, new ReadOptions { KeptIndex = snapshot });
 
         Assert.False(differentSpec.AdoptedIndex);
         Assert.False(differentStart.AdoptedIndex);

@@ -8,7 +8,7 @@ namespace Ksyrt.Tree;
 /// What a tree's walks have found, kept as plain immutable data: the checkpoints of every walked
 /// array on the tree's kept spine, and how each walk ended - complete, failed, or still open at a
 /// count - so a host that opens the same spec over the same bytes again does not walk again
-/// (<see cref="KsySpecOpening.Open(Specs.KsySpec, Input.IBinaryInput, long, KsIndexSnapshot?)"/>).
+/// (<see cref="ReadOptions.KeptIndex"/>).
 /// Nothing to dispose. Whether the bytes are the same is the host's to know; the snapshot only
 /// knows which spec made it (<see cref="SpecFingerprint"/>) and where the format started
 /// (<see cref="Start"/>). Recent blocks are a cache and are not kept.
