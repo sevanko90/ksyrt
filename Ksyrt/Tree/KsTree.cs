@@ -38,7 +38,7 @@ public sealed class KsTree : IDisposable
         this.Input = input;
         this.Start = start;
         var io = new KsStream(input, start);
-        this.RootObject = new KsObject(compiled.Root, this, null, io, start * 8, []);
+        this.RootObject = new KsObject(compiled.Root, this, null, io, start * 8, [], isRoot: true);
     }
 
     /// <summary>The input the tree reads; the host's, never released by the tree.</summary>

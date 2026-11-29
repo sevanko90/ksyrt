@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
+using Ksyrt.Imports;
 
 namespace Ksyrt.Specs;
 
@@ -14,6 +16,9 @@ namespace Ksyrt.Specs;
 /// </summary>
 public sealed class KsySpec
 {
+    private KsySpec[] directImports = [];
+    private KsySpec[]? allImports;
+
     private KsySpec(SpecMap document, SpecType root, IReadOnlyList<SpecDiagnostic> diagnostics)
     {
         this.Document = document;
@@ -33,8 +38,41 @@ public sealed class KsySpec
     /// <summary>The top-level <c>meta</c>, or null when the spec has none (a diagnostic).</summary>
     public SpecMeta? Meta => this.Root.Meta;
 
-    /// <summary>Every problem found, in the order found; empty for a clean spec.</summary>
-    public IReadOnlyList<SpecDiagnostic> Diagnostics { get; }
+    /// <summary>
+    /// Every problem found, in the order found; empty for a clean spec. The problems of imported
+    /// specs follow the spec's own, each with the identity of the spec it is in
+    /// (<see cref="SpecDiagnostic.Source"/>).
+    /// </summary>
+    public IReadOnlyList<SpecDiagnostic> Diagnostics { get; private set; }
+
+    /// <summary>
+    /// The specs <c>meta/imports</c> brought in, transitively and each once, in order of their
+    /// <see cref="KsyImport.Identity"/>; empty for a spec with no imports, or loaded with no resolver.
+    /// An imported spec's own <see cref="Imports"/> are its own.
+    /// </summary>
+    public IReadOnlyList<KsySpec> Imports
+    {
+        get
+        {
+            var known = Volatile.Read(ref this.allImports);
+            if (known is null)
+            {
+                known = this.CollectImports();
+                Volatile.Write(ref this.allImports, known);
+            }
+
+            return known;
+        }
+    }
+
+    /// <summary>The identity the resolver gave this spec when it imported it; null for the spec that was loaded.</summary>
+    public string? Identity { get; private set; }
+
+    /// <summary>The specs <see cref="SpecOptions.OpaqueTypes"/> supplied, by the name they stand for; null when there were none.</summary>
+    internal IReadOnlyDictionary<string, KsySpec>? OpaqueTypes { get; private set; }
+
+    /// <summary>The imports this spec's own <c>meta/imports</c> named, in order.</summary>
+    internal IReadOnlyList<KsySpec> DirectImports => this.directImports;
 
     /// <summary>
     /// Loads a spec from its YAML text. A spec is a few kilobytes read once, and YamlDotNet's
@@ -42,11 +80,20 @@ public sealed class KsySpec
     /// <see cref="Load(Stream)"/>.
     /// </summary>
     /// <param name="yaml">The <c>.ksy</c> file's text.</param>
-    public static KsySpec Load(string yaml)
+    public static KsySpec Load(string yaml) => Load(yaml, null);
+
+    /// <summary>
+    /// Loads a spec from its YAML text, finding its imports and opaque types as <paramref name="options"/> says.
+    /// An import that cannot be found is a diagnostic at its entry; what was found is loaded, transitively,
+    /// each file once, so a circular import loads both specs and stops.
+    /// </summary>
+    /// <param name="yaml">The <c>.ksy</c> file's text.</param>
+    /// <param name="options">Where imports and opaque types come from; null for none.</param>
+    public static KsySpec Load(string yaml, SpecOptions? options)
     {
         ArgumentNullException.ThrowIfNull(yaml);
         using var reader = new StringReader(yaml);
-        return Load(reader);
+        return Load(reader, options);
     }
 
     /// <summary>
@@ -54,21 +101,72 @@ public sealed class KsySpec
     /// with a byte-order mark. The stream is read to its end and left open.
     /// </summary>
     /// <param name="ksy">The <c>.ksy</c> file's bytes.</param>
-    public static KsySpec Load(Stream ksy)
+    public static KsySpec Load(Stream ksy) => Load(ksy, null);
+
+    /// <summary>As <see cref="Load(Stream)"/>, finding imports and opaque types as <paramref name="options"/> says.</summary>
+    /// <param name="ksy">The <c>.ksy</c> file's bytes.</param>
+    /// <param name="options">Where imports and opaque types come from; null for none.</param>
+    public static KsySpec Load(Stream ksy, SpecOptions? options)
     {
         ArgumentNullException.ThrowIfNull(ksy);
         using var reader = new StreamReader(ksy, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
-        return Load(reader);
+        return Load(reader, options);
     }
 
     /// <summary>Loads a spec from a reader of its text, read to its end and not disposed.</summary>
     /// <param name="ksy">The <c>.ksy</c> file's text.</param>
-    public static KsySpec Load(TextReader ksy)
+    public static KsySpec Load(TextReader ksy) => Load(ksy, null);
+
+    /// <summary>As <see cref="Load(TextReader)"/>, finding imports and opaque types as <paramref name="options"/> says.</summary>
+    /// <param name="ksy">The <c>.ksy</c> file's text.</param>
+    /// <param name="options">Where imports and opaque types come from; null for none.</param>
+    public static KsySpec Load(TextReader ksy, SpecOptions? options)
     {
         ArgumentNullException.ThrowIfNull(ksy);
+        var spec = Read(ksy);
+        ImportLoader.Attach(spec, options);
+        return spec;
+    }
+
+    /// <summary>Reads one spec, with no imports followed.</summary>
+    internal static KsySpec Read(TextReader ksy)
+    {
         var diagnostics = new List<SpecDiagnostic>();
         var document = YamlTreeReader.Read(ksy, diagnostics);
         return Structure(document, diagnostics);
+    }
+
+    /// <summary>
+    /// Gives a spec its imports and what they said, once, while it is still being loaded and no one else
+    /// can see it. Nothing changes it after <see cref="Load(TextReader, SpecOptions?)"/> returns.
+    /// </summary>
+    internal void Attach(string? identity, IReadOnlyList<KsySpec> direct, IReadOnlyList<SpecDiagnostic> found, IReadOnlyDictionary<string, KsySpec>? opaque)
+    {
+        this.Identity = identity;
+        this.directImports = [.. direct];
+        this.OpaqueTypes = opaque;
+        if (found.Count > 0)
+        {
+            this.Diagnostics = [.. this.Diagnostics, .. found];
+        }
+    }
+
+    /// <summary>Adds the diagnostics of every imported spec, each marked with where it is; called once on the loaded spec.</summary>
+    internal void AddImportedDiagnostics()
+    {
+        var extra = new List<SpecDiagnostic>();
+        foreach (var imported in this.Imports)
+        {
+            foreach (var diagnostic in imported.Diagnostics)
+            {
+                extra.Add(diagnostic with { Source = imported.Identity });
+            }
+        }
+
+        if (extra.Count > 0)
+        {
+            this.Diagnostics = [.. this.Diagnostics, .. extra];
+        }
     }
 
     /// <summary>
@@ -109,6 +207,28 @@ public sealed class KsySpec
     /// </summary>
     /// <param name="other">The spec to compare with.</param>
     public bool SameContent(KsySpec? other) => other is not null && this.Document.SameContent(other.Document);
+
+    private KsySpec[] CollectImports()
+    {
+        var seen = new HashSet<KsySpec>(ReferenceEqualityComparer.Instance) { this };
+        var found = new List<KsySpec>();
+        var pending = new Stack<KsySpec>();
+        pending.Push(this);
+        while (pending.Count > 0)
+        {
+            foreach (var next in pending.Pop().directImports)
+            {
+                if (seen.Add(next))
+                {
+                    found.Add(next);
+                    pending.Push(next);
+                }
+            }
+        }
+
+        found.Sort(static (left, right) => string.CompareOrdinal(left.Identity, right.Identity));
+        return [.. found];
+    }
 
     private static KsySpec Structure(SpecNode? document, List<SpecDiagnostic> diagnostics)
     {

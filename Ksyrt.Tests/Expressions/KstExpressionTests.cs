@@ -19,7 +19,7 @@ public class KstExpressionTests
     /// <summary>A scope holding every value instance of a vendored spec's top-level type, by its <c>value</c> text.</summary>
     private static TestExpressionScope InstancesOf(string ksy)
     {
-        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(ksy + ".ksy"));
+        var spec = ConformanceSpecs.Formats.Load(ksy + ".ksy");
         var scope = new TestExpressionScope();
         foreach (var instance in spec.Root.Instances)
         {
@@ -433,7 +433,7 @@ public class KstExpressionTests
     public void SwitchMultiBoolOps_TheSwitchOnExpression()
     {
         // switch_multi_bool_ops.kst: codes 1, 2, 4 and 8 each select themselves.
-        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read("switch_multi_bool_ops.ksy"));
+        var spec = ConformanceSpecs.Formats.Load("switch_multi_bool_ops.ksy");
         var switchOn = ((SpecMap)spec.Root.FindType("opcode")!.Seq[1].Find("type")!).FindScalar("switch-on")!.Text;
         foreach (var code in new long[] { 1, 2, 4, 8 })
         {

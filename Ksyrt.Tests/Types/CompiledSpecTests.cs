@@ -90,9 +90,6 @@ public class CompiledSpecTests
         "nav_parent_multi.ksy",
         "nav_parent_multi_one_unused.ksy",
         "nav_parent_unused.ksy",
-        "nav_parent_unused_import.ksy",
-        "params_call_bad_type_subtype_import.ksy",
-        "params_call_bad_type_top_import.ksy",
         "params_call_malformed.ksy",
         "params_call_too_many_subtype_import.ksy",
         "params_call_too_many_subtype_local.ksy",
@@ -117,7 +114,7 @@ public class CompiledSpecTests
     [MemberData(nameof(ConformanceSpecs.FormatNames), MemberType = typeof(ConformanceSpecs))]
     public void EverySpec_Compiles_OrNamesWhatItDoesNotSupport(string name)
     {
-        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(name));
+        var spec = ConformanceSpecs.Formats.Load(name);
         var errors = CompiledSpec.For(spec).Check();
 
         // An import, an opaque type, or a type that depends on either, cannot resolve yet; the
@@ -138,7 +135,7 @@ public class CompiledSpecTests
     [MemberData(nameof(ConformanceSpecs.ErrorNames), MemberType = typeof(ConformanceSpecs))]
     public void ABrokenSpec_IsReported_Exactly_WhenItIsListed(string name)
     {
-        var spec = KsySpec.Load(ConformanceSpecs.Errors.Read(name));
+        var spec = ConformanceSpecs.Errors.Load(name);
         if (spec.Diagnostics.Count > 0)
         {
             return;

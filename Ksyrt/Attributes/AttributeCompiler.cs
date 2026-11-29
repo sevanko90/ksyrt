@@ -360,7 +360,7 @@ internal static class AttributeCompiler
             {
                 if (enumDefinition is null)
                 {
-                    this.Fail($"The enum '{enumKey.Text}' is not defined here (imports are not supported yet).");
+                    this.Fail($"The enum '{enumKey.Text}' is not defined here.");
                 }
                 else if (elementType.Kind != KsTypeKind.Enum)
                 {
@@ -518,10 +518,9 @@ internal static class AttributeCompiler
             var user = this.owner.LookUpType(parsed.Path);
             if (user is null)
             {
-                var imports = this.owner.Compiled.HasImports ? " (imports are not supported yet)"
-                    : this.owner.Compiled.Source.Meta?.KsOpaqueTypes == true ? " (opaque types are not supported yet)"
-                    : string.Empty;
-                this.Fail($"The type '{text}' is not defined here{imports}.");
+                this.Fail(this.owner.Compiled.Source.Meta?.KsOpaqueTypes == true && parsed.Path.Count == 1
+                    ? $"The opaque type '{parsed.Path[0]}' is not supplied."
+                    : $"The type '{text}' is not defined here.");
                 return null;
             }
 

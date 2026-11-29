@@ -1,5 +1,7 @@
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
+using Ksyrt.Input;
+using Ksyrt.Specs;
 using Ksyrt.Streams;
 using Ksyrt.Tests.Support;
 using Ksyrt.Tree;
@@ -311,11 +313,11 @@ public class AttributeTests
     }
 
     [Fact]
-    public void AnImport_IsNamedAsWhatIsNotSupported()
+    public void ATypeFromAnImportNobodyResolved_IsNotDefined()
     {
-        using var tree = OpenedSpec.Over("meta: {id: t, imports: [other]}\nseq:\n  - {id: a, type: imported_thing}\n", 1);
+        using var tree = KsySpec.Load("meta: {id: t, imports: [other]}\nseq:\n  - {id: a, type: imported_thing}\n").Open(new MemoryInput(new byte[] { 1 }));
 
-        Assert.Contains("imports are not supported", tree.Root["a"].Error!.Message, StringComparison.Ordinal);
+        Assert.Contains("is not defined here", tree.Root["a"].Error!.Message, StringComparison.Ordinal);
     }
 
     [Fact]

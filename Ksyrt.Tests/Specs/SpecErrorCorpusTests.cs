@@ -57,7 +57,7 @@ public class SpecErrorCorpusTests
     [MemberData(nameof(Structural))]
     public void AStructuralError_IsTheExpectedDiagnostic(string name, SpecProblem problem, int line, int column)
     {
-        var spec = KsySpec.Load(ConformanceSpecs.Errors.Read(name));
+        var spec = ConformanceSpecs.Errors.Load(name);
 
         var diagnostic = Assert.Single(spec.Diagnostics);
         Assert.Equal((problem, new SpecPosition(line, column)), (diagnostic.Problem, diagnostic.Position));
@@ -72,9 +72,11 @@ public class SpecErrorCorpusTests
             return;
         }
 
-        var spec = KsySpec.Load(ConformanceSpecs.Errors.Read(name));
+        var spec = ConformanceSpecs.Errors.Load(name);
 
-        Assert.True(spec.Diagnostics.Count == 0, string.Join(Environment.NewLine, spec.Diagnostics));
+        // An import nobody can find is reported now, and is the resolver's to explain (ImportTests).
+        var other = spec.Diagnostics.Where(diagnostic => diagnostic.Problem != SpecProblem.ImportNotFound).ToList();
+        Assert.True(other.Count == 0, string.Join(Environment.NewLine, other));
     }
 
     private static bool IsStructural(string name)

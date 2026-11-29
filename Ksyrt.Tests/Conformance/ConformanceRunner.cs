@@ -33,7 +33,7 @@ public static class ConformanceRunner
         try
         {
             var kst = KstCase.Read(id);
-            var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(id + ".ksy"));
+            var spec = ConformanceSpecs.Formats.Load(id + ".ksy");
             if (spec.Diagnostics.Count > 0)
             {
                 return new CaseResult(id, false, "error", "The spec has diagnostics: " + spec.Diagnostics[0]);

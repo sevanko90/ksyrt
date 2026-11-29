@@ -53,8 +53,11 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
     /// <param name="member">The attribute of <paramref name="container"/> it is the value of; null for the root.</param>
     /// <param name="elementIndex">Its place in the attribute's array; -1 when the attribute does not repeat.</param>
     /// <param name="isWalkScratch">Whether a walk recycles it: see <see cref="IsWalkScratch"/>.</param>
-    public KsObject(TypeDefinition definition, KsTree tree, KsObject? parent, KsStream io, long startBits, KsValue[] arguments, KsObject? container = null, AttributeDefinition? member = null, long elementIndex = -1, bool isWalkScratch = false)
+    /// <param name="root">What <c>_root</c> is for it; null for none (a type used from another spec that is not its spec's top-level one).</param>
+    /// <param name="isRoot">Whether it is its own <c>_root</c>: the tree's root, or a top-level type used from another spec.</param>
+    public KsObject(TypeDefinition definition, KsTree tree, KsObject? parent, KsStream io, long startBits, KsValue[] arguments, KsObject? container = null, AttributeDefinition? member = null, long elementIndex = -1, bool isWalkScratch = false, KsObject? root = null, bool isRoot = false)
     {
+        this.Root = isRoot ? this : root;
         this.IsWalkScratch = isWalkScratch;
         this.Container = container;
         this.Member = member;
@@ -76,6 +79,13 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
     /// compare-and-swap. Objects it makes while placed are scratch the same way.
     /// </summary>
     public bool IsWalkScratch { get; }
+
+    /// <summary>
+    /// What <c>_root</c> is: the object the whole read of its spec began with. Null - Kaitai's null - for a type
+    /// used from another spec that is not that spec's top-level type: <c>_parent</c> and <c>_root</c> are
+    /// passed between the types of one spec, never across specs.
+    /// </summary>
+    public KsObject? Root { get; }
 
     /// <summary>The object whose attribute this object is the value of; null for the root. Not always the <see cref="Parent"/>: <c>parent:</c> can name another.</summary>
     public KsObject? Container { get; }
@@ -469,12 +479,12 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
         if (slot == Slots.Root)
         {
-            return KsEvaluation.Done(KsValue.FromObject(this.Tree.RootObject));
+            return this.Root is { } root ? KsEvaluation.Done(KsValue.FromObject(root)) : Absence.Evaluation;
         }
 
         if (slot == Slots.Parent)
         {
-            return this.Parent is { } parent ? KsEvaluation.Done(KsValue.FromObject(parent)) : KsEvaluation.Failed("The object has no parent.");
+            return this.Parent is { } parent ? KsEvaluation.Done(KsValue.FromObject(parent)) : Absence.Evaluation;
         }
 
         if (slot == Slots.IsLittleEndian)

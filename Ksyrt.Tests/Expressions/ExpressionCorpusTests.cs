@@ -49,7 +49,7 @@ public class ExpressionCorpusTests(ITestOutputHelper output)
     [MemberData(nameof(ConformanceSpecs.FormatNames), MemberType = typeof(ConformanceSpecs))]
     public void EveryExpression_InEverySpec_Parses(string name)
     {
-        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(name));
+        var spec = ConformanceSpecs.Formats.Load(name);
         var failures = Parse(spec)
             .Where(parsed => parsed.Diagnostics.Count > 0)
             .Select(parsed => $"{parsed.Found.Path} '{parsed.Found.Scalar.Text}': {string.Join("; ", parsed.Diagnostics)}")
@@ -65,7 +65,7 @@ public class ExpressionCorpusTests(ITestOutputHelper output)
         var references = 0;
         foreach (var name in ConformanceSpecs.Formats.All)
         {
-            foreach (var found in SpecExpressions.In(KsySpec.Load(ConformanceSpecs.Formats.Read(name))))
+            foreach (var found in SpecExpressions.In(ConformanceSpecs.Formats.Load(name)))
             {
                 _ = found.IsReference ? references++ : expressions++;
             }
@@ -80,7 +80,7 @@ public class ExpressionCorpusTests(ITestOutputHelper output)
     [MemberData(nameof(ParseErrors))]
     public void AnErrorSpecMeantToFailParsing_GivesTheParseError(string name, ExpressionProblem problem, string path, int offset)
     {
-        var spec = KsySpec.Load(ConformanceSpecs.Errors.Read(name));
+        var spec = ConformanceSpecs.Errors.Load(name);
         var failed = Parse(spec).Where(parsed => parsed.Diagnostics.Count > 0).ToList();
 
         var (found, diagnostics) = Assert.Single(failed);
@@ -99,7 +99,7 @@ public class ExpressionCorpusTests(ITestOutputHelper output)
             return;
         }
 
-        var spec = KsySpec.Load(ConformanceSpecs.Errors.Read(name));
+        var spec = ConformanceSpecs.Errors.Load(name);
         var failures = Parse(spec)
             .Where(parsed => parsed.Diagnostics.Count > 0)
             .Select(parsed => $"{parsed.Found.Path} '{parsed.Found.Scalar.Text}': {string.Join("; ", parsed.Diagnostics)}")
@@ -112,7 +112,7 @@ public class ExpressionCorpusTests(ITestOutputHelper output)
     public void AParseError_PointsAtItsColumnInTheFile()
     {
         // expr_broken_inst_value.ksy: "    value: '1 *'" on line 8; the '*' is column 15.
-        var spec = KsySpec.Load(ConformanceSpecs.Errors.Read("expr_broken_inst_value.ksy"));
+        var spec = ConformanceSpecs.Errors.Load("expr_broken_inst_value.ksy");
         var (found, diagnostics) = Assert.Single(Parse(spec), parsed => parsed.Diagnostics.Count > 0);
         Assert.Equal(new SpecPosition(8, 15), diagnostics[0].PositionIn(found.Scalar));
     }

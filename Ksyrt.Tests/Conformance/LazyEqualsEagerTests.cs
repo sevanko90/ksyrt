@@ -16,6 +16,8 @@ namespace Ksyrt.Tests.Conformance;
 /// </summary>
 public class LazyEqualsEagerTests
 {
+    private static readonly ReadOptions Options = new() { Processors = SuiteProcessors.Registry };
+
     private const int NodeLimit = 5_000;
 
     [Theory]
@@ -23,15 +25,15 @@ public class LazyEqualsEagerTests
     public void ReadingInAnyOrder_GivesTheSameAnswers(string id)
     {
         var kst = KstCase.Read(id);
-        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(id + ".ksy"));
+        var spec = ConformanceSpecs.Formats.Load(id + ".ksy");
         var bytes = KstCase.ReadInput(kst.Data);
 
-        using var inOrder = spec.Open(new MemoryInput(bytes));
+        using var inOrder = spec.Open(new MemoryInput(bytes), Options);
         var expected = new Dictionary<string, string>(StringComparer.Ordinal);
         var visited = 0;
         Collect(inOrder.Root, expected, ref visited);
 
-        using var shuffled = spec.Open(new MemoryInput(bytes));
+        using var shuffled = spec.Open(new MemoryInput(bytes), Options);
         var paths = expected.Keys.ToList();
         new Random(id.GetHashCode(StringComparison.Ordinal)).Shuffle(CollectionsMarshalAsSpan(paths));
         foreach (var path in paths)
@@ -48,16 +50,16 @@ public class LazyEqualsEagerTests
     public void ReadingUnderRandomBudgets_RefilledUntilDone_GivesTheSameAnswers(string id)
     {
         var kst = KstCase.Read(id);
-        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(id + ".ksy"));
+        var spec = ConformanceSpecs.Formats.Load(id + ".ksy");
         var bytes = KstCase.ReadInput(kst.Data);
 
-        using var inOrder = spec.Open(new MemoryInput(bytes));
+        using var inOrder = spec.Open(new MemoryInput(bytes), Options);
         var expected = new Dictionary<string, string>(StringComparer.Ordinal);
         var visited = 0;
         Collect(inOrder.Root, expected, ref visited);
 
         var random = new Random(id.GetHashCode(StringComparison.Ordinal) ^ 0x5eed);
-        using var budgeted = spec.Open(new MemoryInput(bytes));
+        using var budgeted = spec.Open(new MemoryInput(bytes), Options);
         var budget = new KsBudget(bytesRead: 1 << 20, steps: random.Next(32, 129));
         var paths = expected.Keys.ToList();
         random.Shuffle(CollectionsMarshalAsSpan(paths));
@@ -79,12 +81,23 @@ public class LazyEqualsEagerTests
         }
 
         string result = string.Empty;
-        var finished = Refilled(budget, () =>
+        bool StillPending()
         {
             result = Describe(node);
             return result.StartsWith("Pending|", StringComparison.Ordinal) || node.ReadValue().Status == ExpressionStatus.Pending;
-        });
-        return finished ? result : Describe(Find(node.Tree!.Root, path));
+        }
+
+        // A node a budget is never enough for (a decode) is settled, as a host would, and then asked again under the budget.
+        if (!Refilled(budget, StillPending))
+        {
+            node.Tree!.Settle(node, CancellationToken.None);
+            if (!Refilled(budget, StillPending))
+            {
+                return Describe(Find(node.Tree!.Root, path));
+            }
+        }
+
+        return result;
     }
 
     private static bool Refilled(KsBudget budget, Func<bool> stillPending)

@@ -39,3 +39,18 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+================================================================================
+Kaitai Struct format gallery: common/vlq_base128_le.ksy
+https://github.com/kaitai-io/kaitai_struct_formats
+================================================================================
+
+Ksyrt.Tests/Conformance/gallery/common/vlq_base128_le.ksy is the gallery's variable-length
+quantity format (groups of seven bits, least significant group first, the high bit of each byte
+saying whether another follows), which the test suite's imports_abs case imports from
+"/common/vlq_base128_le". It is reproduced from the gallery rather than copied byte for byte:
+the same members (groups, len, value, sign_bit, value_signed), the value spelled out for up to
+eight groups. It is used only by Ksyrt's tests and is not part of the package.
+
+The gallery's spec is dedicated to the public domain under CC0 1.0 Universal
+(https://creativecommons.org/publicdomain/zero/1.0/), as its "license: CC0-1.0" says.

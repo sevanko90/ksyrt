@@ -423,7 +423,9 @@ internal static class ElementReader
             arguments[i] = evaluation.Result;
         }
 
-        KsObject? parent = owner;
+        // _parent and _root are passed between the types of one spec, never into another spec's.
+        var crossesSpecs = !ReferenceEquals(user.Compiled, owner.Definition.Compiled);
+        KsObject? parent = crossesSpecs ? null : owner;
         if (element.HasNoParent)
         {
             parent = null;
@@ -480,7 +482,7 @@ internal static class ElementReader
             }
         }
 
-        var made = new KsObject(user, owner.Tree, parent, childIo, startBits, arguments, owner, children.Attribute, elementIndex, scratch);
+        var made = new KsObject(user, owner.Tree, parent, childIo, startBits, arguments, owner, children.Attribute, elementIndex, scratch, crossesSpecs ? null : owner.Root, isRoot: crossesSpecs && user.LexicalParent is null);
         return children.AddChild(index, made);
     }
 
