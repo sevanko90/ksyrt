@@ -51,7 +51,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     public KsNode Budgeted(KsBudget budget)
     {
         ArgumentNullException.ThrowIfNull(budget);
-        return this.tree is null ? default : new KsNode(this.tree, this.holder!, this.position, budget);
+        return this.Metered(budget);
     }
 
     /// <summary>Whether this is a node of a tree; false for <c>default</c>.</summary>
@@ -569,7 +569,21 @@ public readonly struct KsNode : IEquatable<KsNode>
     private bool IsStillWaiting() => this.ReadValue().Status is ExpressionStatus.Pending or ExpressionStatus.Incomplete;
 
     /// <summary>This node with <paramref name="meter"/> installed as its budget, which <see cref="Budgeted"/> does not allow for the unlimited one.</summary>
-    internal KsNode Metered(KsBudget meter) => this.tree is null ? default : new KsNode(this.tree, this.holder!, this.position, meter);
+    /// <summary>
+    /// This node under <paramref name="meter"/>. A node found through a pending parent resolves through
+    /// that parent, so the parent is metered too, all the way up: otherwise resolving it would spend the
+    /// budget it was found under, which may be another thread's.
+    /// </summary>
+    internal KsNode Metered(KsBudget meter)
+    {
+        if (this.tree is null)
+        {
+            return default;
+        }
+
+        var holder = this.holder is UnresolvedChild waiting ? waiting.Under(meter) : this.holder!;
+        return new KsNode(this.tree, holder, this.position, meter);
+    }
 
     /// <summary>Does the work <see cref="KsTree.Settle"/> promises, under this node's own meter.</summary>
     internal SettleStatus SettleWork()
@@ -950,6 +964,9 @@ public readonly struct KsNode : IEquatable<KsNode>
         public long Index { get; } = index;
 
         public string Name { get; } = name ?? index.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>The same child, found through its parent under <paramref name="meter"/>.</summary>
+        public UnresolvedChild Under(KsBudget meter) => new(this.Parent.Metered(meter), this.IsIndexed ? null : this.Name, this.Index);
 
         /// <summary>The node this stands for, once its parent has resolved; false while it has not.</summary>
         public bool TryResolve(out KsNode node)
