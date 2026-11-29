@@ -39,10 +39,24 @@ internal sealed class Call
     public KsNode Find(string? path) => NodePath.Find(this.Root, path);
 
     /// <summary>
-    /// Finishes <paramref name="node"/> - its value, or an object's end, or an array's count - if it can be done in
-    /// ten seconds, so the node asked about is not the one left pending; only the nodes around it can be.
+    /// Finishes the node a call was asked about - a value, or an array's count - if it can be done in ten seconds,
+    /// so that node is not the one left pending; only the nodes around it can be. An object is not settled: its
+    /// end can mean walking every repeat in it (a whole multi-gigabyte file, for the root), and listing its
+    /// children needs none of that - each child is read under the call's budget, and one left pending is asked
+    /// for by itself.
     /// </summary>
     /// <param name="node">The node the call was asked about.</param>
+    /// <param name="stopping">Fires when the client cancels the call.</param>
+    public void SettleAskedFor(KsNode node, CancellationToken stopping)
+    {
+        if (node.Kind != KsNodeKind.Object)
+        {
+            this.Settle(node, stopping);
+        }
+    }
+
+    /// <summary>Finishes <paramref name="node"/>, whatever it is, if it can be done in ten seconds.</summary>
+    /// <param name="node">The node to finish.</param>
     /// <param name="stopping">Fires when the client cancels the call.</param>
     public void Settle(KsNode node, CancellationToken stopping)
     {

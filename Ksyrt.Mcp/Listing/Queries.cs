@@ -54,7 +54,7 @@ internal static class Queries
         Limits.CheckListing(depth, skip, take);
         var call = new Call(session, limits);
         var node = call.Find(path);
-        call.Settle(node, stopping);
+        call.SettleAskedFor(node, stopping);
         var where = node.Path.Length == 0 ? "/" : node.Path;
         var writer = new ListingWriter($"... truncated: list {where} with a smaller depth or take");
         new NodeListing(writer, take).Write(node, NodeLine.Label(node), showType: node.Path.Length > 0, indent: 0, depth, skip);
@@ -76,7 +76,7 @@ internal static class Queries
         Limits.CheckBytes(maxBytes, "max_bytes");
         var call = new Call(session, limits);
         var node = call.Find(path);
-        call.Settle(node, stopping);
+        call.SettleAskedFor(node, stopping);
         var writer = new ListingWriter("... truncated");
         var line = new StringBuilder();
         NodeLine.Append(line, node, node.Path.Length == 0 ? "/" : node.Path, showType: true);

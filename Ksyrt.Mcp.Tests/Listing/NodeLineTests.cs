@@ -243,4 +243,34 @@ public class NodeLineTests
 
         Assert.Equal("items  item[]  @0  count 400", text);
     }
+
+    [Fact]
+    public void AnObjectAskedForIsNotSettledSoListingTheRootDoesNotWalkItsRepeats()
+    {
+        // Settling the root would walk 'items' to find the root's end: on a multi-gigabyte file that is
+        // the whole settling time spent on every open, for a repeat nobody asked about.
+        const string ksy = """
+            meta:
+              id: counted
+            seq:
+              - id: first
+                type: u1
+              - id: items
+                type: item
+                repeat: eos
+            types:
+              item:
+                seq:
+                  - id: size
+                    type: u1
+                  - id: body
+                    size: size
+            """;
+        var bytes = Enumerable.Range(0, 400).SelectMany(_ => new byte[] { 1, 9 }).ToArray();
+        using var format = new OpenedFormat(ksy, bytes);
+
+        var text = Queries.List(format.Session, null, 1, 0, 10, CancellationToken.None, new CallLimits(1 << 20, 25));
+
+        Assert.Matches(@"  items  item\[\]  @1  count ≥ \d+, pending", text);
+    }
 }
