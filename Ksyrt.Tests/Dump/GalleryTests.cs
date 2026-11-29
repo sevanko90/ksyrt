@@ -22,7 +22,7 @@ public class GalleryTests
            || File.ReadLines(Path.Combine(GalleryFormats.Root, "differences.txt")).Any(line => line.StartsWith(sample + " ", StringComparison.Ordinal));
 
     [Fact]
-    public void TheGalleryIsThere() => Assert.Equal(14, GalleryFormats.Samples.Count);
+    public void TheGalleryIsThere() => Assert.Equal(13, GalleryFormats.Samples.Count);
 
     [Theory]
     [MemberData(nameof(GalleryFormats.SampleData), MemberType = typeof(GalleryFormats))]

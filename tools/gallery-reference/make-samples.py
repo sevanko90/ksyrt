@@ -109,13 +109,6 @@ def sub(tag, body):
     return tag + u32(len(body)) + body + (b"\0" if len(body) % 2 else b"")
 
 
-def make_wav():
-    samples = b"".join(struct.pack("<h", int(12000 * ((i % 40) / 20 - 1))) for i in range(800))
-    fmt = u16(1) + u16(1) + u32(8000) + u32(16000) + u16(2) + u16(16)
-    info = b"INFO" + sub(b"ISFT", b"ksyrt gallery\0")
-    return {"sample.wav": riff(b"WAVE", sub(b"fmt ", fmt) + sub(b"LIST", info) + sub(b"data", samples))}
-
-
 def make_avi():
     frames = [bytes((i * 7 + j) % 256 for j in range(96)) for i in range(4)]
     avih = u32(66667) + u32(0) + u32(0) + u32(0x10) + u32(len(frames)) + u32(0) + u32(1) + u32(96) + u32(8) + u32(8) + u32(0) * 4
@@ -250,7 +243,7 @@ def make_mov():
 
 
 MAKERS = {"zip": make_zip, "gzip": make_gzip, "png": make_png, "gif": make_gif, "bmp": make_bmp, "ico": make_ico,
-          "wav": make_wav, "avi": make_avi, "ogg": make_ogg, "sqlite3": make_sqlite3, "elf": make_elf,
+          "avi": make_avi, "ogg": make_ogg, "sqlite3": make_sqlite3, "elf": make_elf,
           "microsoft_pe": make_pe, "mach_o": make_macho, "quicktime_mov": make_mov}
 
 

@@ -27,7 +27,7 @@ imports and opaque types (`process:` through decoding views and buffered decodes
 ratio guard and spills, custom processors, imports through a host resolver, opaque types as specs
 supplied by name, `Ksyrt.Storage`), with 319 of the 320 cases passing - the one left is a
 `ks-debug` case; and complete (`KsySpec.Check()` reporting all 154 of the suite's broken specs'
-errors, the `ksdump`-shaped writer, fourteen gallery formats agreeing with the reference compiler
+errors, the `ksdump`-shaped writer, thirteen gallery formats agreeing with the reference compiler
 but for three listed bugs of the reference, robustness against truncated, corrupted, random and
 arriving inputs, and a release job for `0.1.0`). Next: step 8, Kaitai Struct 2.0, once it reaches
 beta.
@@ -748,7 +748,9 @@ Each step ends with its tests passing and the package usable for what it covers.
      object's members, and a blob becomes a string three characters a byte, which the doc comment
      says. References are made by compiler 0.11 and visualizer 0.11 in a container pinned by image
      digest; `ksdump` takes one `-I`, so absolute imports resolve under the formats root.
-   - **Agreement**: ten of the fourteen formats agree outright; ELF and Mach-O agree once an
+   - **Agreement**: nine of the thirteen formats agree outright (`wav` was dropped after review: its
+     licence, BSD-3-Clause-Attribution, was the only one not CC0 or MIT, and `avi` covers the same
+     RIFF structures); ELF and Mach-O agree once an
      instance with no `pos` is read where `_io.pos` is in an instance (now supported: it is where a
      compiled parser finds the stream, and a function of the spec); png's three differences and
      sqlite3's crash are bugs of the reference (Ruby's `to_s` relabelling a byte string in place, and

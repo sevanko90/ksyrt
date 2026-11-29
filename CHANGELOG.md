@@ -28,7 +28,7 @@ file, lazily, over inputs of many gigabytes.
   positioned, with warnings for encoding names and style. It reports every one of the 154 broken specs
   of Kaitai's test suite (`formats_err`) as the compiler does.
 - **`KsDump.Write`**: a node and everything under it as JSON, streamed, with markers for what a budget stopped or has not arrived. Its shape is that of `ksdump --format json` (members by name, hexadecimal bytes, `enum_member` names, parameters as members), held to the reference compiler's output over the gallery.
-- Conformance with Kaitai's test suite (`Ksyrt.Tests/Conformance`), a gallery of fourteen real formats
+- Conformance with Kaitai's test suite (`Ksyrt.Tests/Conformance`), a gallery of thirteen real formats
   with samples, and robustness tests over truncated, corrupted, random and arriving inputs.
 
 ### Not supported

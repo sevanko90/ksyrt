@@ -42,7 +42,6 @@ public static class GalleryFormats
         ["png"] = "image/png.ksy",
         ["quicktime_mov"] = "media/quicktime_mov.ksy",
         ["sqlite3"] = "database/sqlite3.ksy",
-        ["wav"] = "media/wav.ksy",
         ["zip"] = "archive/zip.ksy",
     };
 

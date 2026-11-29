@@ -22,11 +22,9 @@ its own `meta/license` states (the library has no single licence file):
 | `executable/mach_o.ksy` | MIT |
 | `image/bmp.ksy`, `image/exif.ksy`, `image/gif.ksy`, `image/icc_4.ksy`, `image/ico.ksy`, `image/png.ksy` | CC0-1.0 |
 | `media/avi.ksy`, `media/ogg.ksy`, `media/quicktime_mov.ksy` | CC0-1.0 |
-| `media/wav.ksy` | BSD-3-Clause-Attribution |
 | `serialization/asn1/asn1_der.ksy` | CC0-1.0 |
 
-`mach_o.ksy` (MIT) and `wav.ksy` (BSD-3-Clause-Attribution) name their licence in `meta/license` and
-carry no copyright line of their own; the files are kept as they are, and the credit for them is in
+`mach_o.ksy` (MIT) names its licence in `meta/license` and carries no copyright line of its own; the files are kept as they are, and the credit for them is in
 `THIRD-PARTY-NOTICES.txt` at the repository root. The format library has no `tar`; `cpio_old_le` was not
 needed.
 
