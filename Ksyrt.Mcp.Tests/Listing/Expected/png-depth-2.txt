@@ -1,0 +1,17 @@
+png  @0
+  magic  bytes  @0+8  = 89 50 4E 47 0D 0A 1A 0A
+  ihdr_len  u4  @8+4  = 13
+  ihdr_type  bytes  @12+4  = 49 48 44 52
+  ihdr  ihdr_chunk  @16+13
+    width  u4  @16+4  = 16
+    height  u4  @20+4  = 12
+    bit_depth  u1  @24+1  = 8
+    color_type  enum color_type  @25+1  = 2 (truecolor)
+    compression_method  enum compression_methods  @26+1  = 0 (zlib)
+    filter_method  enum filter_method  @27+1  = 0 (base)
+    interlace_method  enum interlace_method  @28+1  = 0 (none)
+  ihdr_crc  u4  @29+4  = 3833965270
+  chunks  chunk[]  @33  count 3  [0..2]
+    [0]  chunk  @33+34
+    [1]  chunk  @67+599
+    [2]  chunk  @666+12

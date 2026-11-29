@@ -69,3 +69,24 @@ package. Each states its licence in its own "meta/license", and only permissive 
 executable/mach_o.ksy, under the MIT licence. The
 list, file by file, is in Ksyrt.Tests/Gallery/README.md. The gallery has no copyright notice for the
 MIT file beyond that key.
+
+================================================================================
+ksyrt-mcp: what the published binary bundles
+================================================================================
+
+The ksyrt-mcp executable (Ksyrt.Mcp, a host of Ksyrt that an AI drives over the Model Context
+Protocol) is published self-contained, single-file and trimmed, so one file carries the .NET runtime
+and the libraries it uses. The Ksyrt NuGet package contains none of this: only the executable does.
+Each component is under its own licence, which its package states:
+
+  - The .NET runtime and base class libraries, and Microsoft.Extensions.* (hosting, dependency
+    injection, logging, configuration, caching abstractions): MIT, Copyright (c) .NET Foundation
+    and Contributors / Microsoft Corporation. https://github.com/dotnet/runtime
+  - YamlDotNet (the YAML parser every Ksyrt spec is read with): MIT, Copyright (c) Antoine Aubry
+    and contributors. https://github.com/aaubry/YamlDotNet
+  - The Model Context Protocol C# SDK (ModelContextProtocol and ModelContextProtocol.Core, the
+    protocol and the stdio server): Apache License 2.0, with contributions not yet relicensed
+    remaining under the MIT License, as its LICENSE file explains.
+    https://github.com/modelcontextprotocol/csharp-sdk
+    Its LICENSE and THIRD-PARTY-NOTICES.txt are copied unmodified in Ksyrt.Mcp/Licenses, and each
+    release ships them beside the binaries. Ksyrt does not modify the SDK.

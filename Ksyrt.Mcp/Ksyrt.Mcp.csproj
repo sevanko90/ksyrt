@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ksyrt-mcp</AssemblyName>
+    <RootNamespace>Ksyrt.Mcp</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Runs the trim analyzers in every build, so a trim warning fails it rather than waiting for a publish. -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- The version is the core's, read from Ksyrt.csproj so there is one place to change it. -->
+    <VersionPrefix>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../Ksyrt/Ksyrt.csproj')), '&lt;VersionPrefix&gt;([^&lt;]+)&lt;/VersionPrefix&gt;').Groups[1].Value)</VersionPrefix>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- Applied by `dotnet publish -r <rid>`: one self-contained, trimmed file. Trimmed IL rather than
+       native AOT: the trim analysis is what is relied on, and the YAML loader needs no reflection. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ksyrt.Mcp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
+    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ksyrt\Ksyrt.csproj" />
+  </ItemGroup>
+
+</Project>
