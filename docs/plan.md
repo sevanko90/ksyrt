@@ -732,7 +732,10 @@ Each step ends with its tests passing and the package usable for what it covers.
      for it (a queue cost about 1 KB an open).
 7. **Complete.** The `ksdump`-shaped JSON writer, the gallery agreement tests, robustness tests,
    benchmarks, the README's list of what is unsupported and where Ksyrt differs, the README's
-   usage example (below), a first package release.
+   usage example (below), a first package release. The README's quick start and its section on
+   custom processors are in already, run by `Tree/ReadmeTests`; the README stays that short, and
+   everything else is the API's documentation comments. Left of the example below: the read 1 GB
+   into a sparse file through a counting input.
 8. **Kaitai Struct 2.0**, once 2.0 reaches beta (its integer rules are still work in progress in
    the alpha, so building against them earlier would be built twice). `KsLanguage.V2` end to end
    as "Language versions" describes: the enum syntax, the integer typing rules in the checker and
