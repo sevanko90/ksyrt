@@ -381,7 +381,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         }
 
         var memo = this.MemoOf(attribute);
-        var stream = memo.HasInstanceStream ? memo.InstanceStream : this.io;
+        var stream = memo.Site?.Stream ?? this.io;
         if (plan.Repeat != RepeatKind.None)
         {
             value = KsValue.FromArray(this.GetArray(attribute, plan, memo, stream, placement.StartBits));
@@ -675,51 +675,56 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
     private Placement PlaceInstanceAtItsPosition(AttributeDefinition instance, AttributePlan plan, MemberMemo memo, EvaluationContext context)
     {
-        var stream = this.io;
-        if (plan.Stream is not null)
+        var site = memo.Site;
+        if (site is null)
         {
-            var evaluation = context.Evaluate(plan.Stream);
-            if (!evaluation.IsDone)
+            var stream = this.io;
+            if (plan.Stream is not null)
             {
-                return evaluation.Status == ExpressionStatus.Incomplete
-                    ? Placement.NotArrived
-                    : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'io' could not be evaluated."));
+                var evaluation = context.Evaluate(plan.Stream);
+                if (!evaluation.IsDone)
+                {
+                    return evaluation.Status == ExpressionStatus.Incomplete
+                        ? Placement.NotArrived
+                        : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'io' could not be evaluated."));
+                }
+
+                if (evaluation.Result.AsStream() is not KsStreamValue streamValue)
+                {
+                    return Placement.Failed(this.StartBits, KsError.Expression("The 'io' is not a stream of this input."));
+                }
+
+                stream = streamValue.Stream;
             }
 
-            if (evaluation.Result.AsStream() is not KsStreamValue streamValue)
+            long startBits;
+            if (plan.Position is { } position)
             {
-                return Placement.Failed(this.StartBits, KsError.Expression("The 'io' is not a stream of this input."));
+                var evaluation = context.Evaluate(position);
+                if (!evaluation.IsDone)
+                {
+                    return evaluation.Status == ExpressionStatus.Incomplete
+                        ? Placement.NotArrived
+                        : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'pos' could not be evaluated."));
+                }
+
+                if (!evaluation.Result.TryGetInt64(out var offset) || offset < 0)
+                {
+                    return Placement.Failed(this.StartBits, KsError.Expression($"The 'pos' ({evaluation.Result}) is not a position in the stream."));
+                }
+
+                startBits = (stream.Start + offset) * 8;
+            }
+            else
+            {
+                startBits = stream.Offset * 8;
             }
 
-            stream = streamValue.Stream;
+            // Only when both are known: anything not final above published nothing.
+            site = memo.PublishSite(new InstanceSite(stream, startBits));
         }
 
-        long startBits;
-        if (plan.Position is { } position)
-        {
-            var evaluation = context.Evaluate(position);
-            if (!evaluation.IsDone)
-            {
-                return evaluation.Status == ExpressionStatus.Incomplete
-                    ? Placement.NotArrived
-                    : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'pos' could not be evaluated."));
-            }
-
-            if (!evaluation.Result.TryGetInt64(out var offset) || offset < 0)
-            {
-                return Placement.Failed(this.StartBits, KsError.Expression($"The 'pos' ({evaluation.Result}) is not a position in the stream."));
-            }
-
-            startBits = (stream.Start + offset) * 8;
-        }
-        else
-        {
-            startBits = stream.Offset * 8;
-        }
-
-        memo.InstanceStream = stream;
-        memo.HasInstanceStream = true;
-        return this.PlaceHere(instance, plan, memo, stream, startBits, context);
+        return this.PlaceHere(instance, plan, memo, site.Stream, site.StartBits, context);
     }
 
     private ValueState ReadValueInstance(AttributeDefinition attribute, AttributePlan plan, out KsValue value, out KsError? error)

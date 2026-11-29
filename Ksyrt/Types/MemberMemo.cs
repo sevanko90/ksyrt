@@ -47,6 +47,21 @@ internal sealed class TransientChildren(Attributes.AttributeDefinition attribute
     }
 }
 
+/// <summary>
+/// Where a positioned instance reads: the stream its <c>io</c> names and the bit its <c>pos</c>
+/// gives. Immutable and published whole, so a reader that sees it sees both.
+/// </summary>
+/// <param name="stream">The stream (a copy: a stream is a value).</param>
+/// <param name="startBits">Where the instance starts, in bits from the start of the input.</param>
+internal sealed class InstanceSite(KsStream stream, long startBits)
+{
+    /// <summary>The stream the instance reads.</summary>
+    public KsStream Stream { get; } = stream;
+
+    /// <summary>Where the instance starts, in bits from the start of the input.</summary>
+    public long StartBits { get; } = startBits;
+}
+
 /// <summary>A placement kept in a memo: boxed once, when it is published.</summary>
 internal sealed class PlacementBox(Placement kept)
 {
@@ -66,11 +81,13 @@ internal class MemberMemo(Attributes.AttributeDefinition attribute) : IChildCach
     private object? child;
     private ValueMemo? value;
 
-    /// <summary>The stream a positioned instance reads from (its <c>io</c>); written before <see cref="Placement"/> is.</summary>
-    public KsStream InstanceStream;
+    private InstanceSite? site;
 
-    /// <summary>Whether <see cref="InstanceStream"/> is set.</summary>
-    public bool HasInstanceStream;
+    /// <summary>Where a positioned instance reads: its stream and start, published whole once both are worked out; null before then.</summary>
+    public InstanceSite? Site => Volatile.Read(ref this.site);
+
+    /// <summary>Keeps the site unless one is kept; returns the one kept.</summary>
+    public InstanceSite PublishSite(InstanceSite made) => Interlocked.CompareExchange(ref this.site, made, null) ?? made;
 
     /// <summary>Where the member lies, once placed; null before then.</summary>
     public virtual Placement? Placement => Volatile.Read(ref this.placement)?.Kept;
@@ -112,8 +129,7 @@ internal class MemberMemo(Attributes.AttributeDefinition attribute) : IChildCach
     protected void ForgetAll(out KsObject? forgottenObject)
     {
         this.placement = null;
-        this.HasInstanceStream = false;
-        this.InstanceStream = default;
+        this.site = null;
         forgottenObject = this.child as KsObject;
         this.child = null;
         this.value = null;
