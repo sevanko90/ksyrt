@@ -468,7 +468,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     public override bool Equals(object? obj) => obj is KsNode other && this.Equals(other);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => this.holder is UnresolvedChild ? this.Path.GetHashCode(StringComparison.Ordinal) : HashCode.Combine(this.tree, this.holder, this.position);
+    public override int GetHashCode() => this.tree is null ? 0 : this.StructuralHash();
 
     /// <summary>The node's path and type, for debugging.</summary>
     public override string ToString() => $"{this.Path} : {this.TypeText}";
@@ -480,6 +480,43 @@ public readonly struct KsNode : IEquatable<KsNode>
     public static bool operator !=(KsNode left, KsNode right) => !left.Equals(right);
 
     internal KsBudget? Budget => this.budget;
+
+    /// <summary>
+    /// A hash of the node's identity - its tree and the names and element numbers from the root -
+    /// worked out from the holder chain without building the path, so a node found through a pending
+    /// parent hashes as the node it resolves to, which it is equal to.
+    /// </summary>
+    private int StructuralHash()
+    {
+        switch (this.holder)
+        {
+            case KsTree t:
+                return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(t);
+            case KsObject owner:
+                return HashCode.Combine(ObjectHash(owner), this.MemberOf(owner).Name.GetHashCode(StringComparison.Ordinal));
+            case KsArray array:
+                return HashCode.Combine(HashCode.Combine(ObjectHash(array.Owner), array.Attribute.Name.GetHashCode(StringComparison.Ordinal)), this.position);
+            case UnresolvedChild waiting:
+                return waiting.IsIndexed
+                    ? HashCode.Combine(waiting.Parent.StructuralHash(), waiting.Index)
+                    : HashCode.Combine(waiting.Parent.StructuralHash(), waiting.Name.GetHashCode(StringComparison.Ordinal));
+            case MissingMember missing:
+                return HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this.tree), missing.Name.GetHashCode(StringComparison.Ordinal));
+            default:
+                return 0;
+        }
+    }
+
+    private static int ObjectHash(KsObject owner)
+    {
+        if (owner.Container is null || owner.Member is null)
+        {
+            return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(owner.Tree);
+        }
+
+        var hash = HashCode.Combine(ObjectHash(owner.Container), owner.Member.Name.GetHashCode(StringComparison.Ordinal));
+        return owner.ElementIndex >= 0 ? HashCode.Combine(hash, owner.ElementIndex) : hash;
+    }
 
     /// <summary>Whether this node's own value is not there yet - pending or incomplete, not failed - so its children cannot be found yet but will be.</summary>
     private bool IsStillWaiting() => this.ReadValue().Status is ExpressionStatus.Pending or ExpressionStatus.Incomplete;
@@ -859,12 +896,17 @@ public readonly struct KsNode : IEquatable<KsNode>
     {
         public KsNode Parent { get; } = parent;
 
+        /// <summary>Whether it is child number <see cref="Index"/> rather than the child called <see cref="Name"/>.</summary>
+        public bool IsIndexed { get; } = name is null;
+
+        public long Index { get; } = index;
+
         public string Name { get; } = name ?? index.ToString(CultureInfo.InvariantCulture);
 
         /// <summary>The node this stands for, once its parent has resolved; false while it has not.</summary>
         public bool TryResolve(out KsNode node)
         {
-            node = name is not null ? this.Parent[name] : this.Parent[index];
+            node = !this.IsIndexed ? this.Parent[this.Name] : this.Parent[this.Index];
             return node.holder is not UnresolvedChild;
         }
     }

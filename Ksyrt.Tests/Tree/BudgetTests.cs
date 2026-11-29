@@ -227,3 +227,52 @@ public class BudgetTests
         Assert.Equal(tree.Root["after"], tree.Root.Budgeted(new KsBudget(1, 1))["after"]);
     }
 }
+
+/// <summary>Nodes that are equal hash equally, however they were found.</summary>
+public class NodeIdentityTests
+{
+    private const string Spec = "meta: {id: t, endian: le}\nseq:\n  - {id: items, type: rec, repeat: eos}\ntypes:\n  rec:\n    seq:\n      - {id: len, type: u1}\n      - {id: body, size: len}\n";
+
+    private static byte[] Bytes()
+    {
+        var bytes = new List<byte>();
+        for (var i = 0; i < 40; i++)
+        {
+            bytes.Add((byte)(i % 3));
+            bytes.AddRange(new byte[i % 3]);
+        }
+
+        return bytes.ToArray();
+    }
+
+    [Fact]
+    public void AnUnresolvedNodeAndItsResolvedForm_AreEqual_HashEqually_AndKeyOneEntry()
+    {
+        using var tree = OpenedSpec.Over(Spec, Bytes());
+        var budget = new KsBudget(1 << 20, steps: 2);
+        var waiting = tree.Root.Budgeted(budget)["items"][30]["len"];
+        Assert.Equal(KsNodeStatus.Pending, waiting.Status);
+        var resolved = tree.Root["items"][30]["len"];
+        var element = tree.Root.Budgeted(new KsBudget(1 << 20, 2))["items"][30];
+
+        Assert.Equal(waiting, resolved);
+        Assert.Equal(resolved, waiting);
+        Assert.Equal(waiting.GetHashCode(), resolved.GetHashCode());
+        Assert.Equal(tree.Root["items"][30].GetHashCode(), element.GetHashCode());
+        var keyed = new Dictionary<KsNode, string> { [waiting] = "a" };
+        Assert.Equal("a", keyed[resolved]);
+        keyed[resolved] = "b";
+        Assert.Single(keyed);
+    }
+
+    [Fact]
+    public void DifferentPaths_AreNotEqual()
+    {
+        using var tree = OpenedSpec.Over(Spec, Bytes());
+        var waiting = tree.Root.Budgeted(new KsBudget(1 << 20, 2))["items"][30]["len"];
+
+        Assert.NotEqual(waiting, tree.Root["items"][31]["len"]);
+        Assert.NotEqual(waiting, tree.Root["items"][30]["body"]);
+        Assert.False(waiting.Equals(tree.Root));
+    }
+}
