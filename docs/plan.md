@@ -29,8 +29,8 @@ supplied by name, `Ksyrt.Storage`), with 319 of the 320 cases passing - the one 
 `ks-debug` case; and complete (`KsySpec.Check()` reporting all 154 of the suite's broken specs'
 errors, the `ksdump`-shaped writer, thirteen gallery formats agreeing with the reference compiler
 but for three listed bugs of the reference, robustness against truncated, corrupted, random and
-arriving inputs, and a release job for `0.1.0`). Next: step 8, Kaitai Struct 2.0, once it reaches
-beta.
+arriving inputs, and a release job for `0.1.0`). Next: step 9, the MCP server; step 8, Kaitai Struct 2.0,
+once 2.0 reaches beta.
 
 ## Why interpret Kaitai
 
@@ -775,6 +775,12 @@ Each step ends with its tests passing and the package usable for what it covers.
    the evaluator, bit fields' storage types, `SpecOptions.AssumedLanguage`, and the 2.0 test suite
    vendored with its own pass list. The YAML writer writes a spec in the language it was read as.
 
+9. **The MCP server.** `ksyrt-mcp`, a host of Ksyrt that an AI drives over the Model Context
+   Protocol: open a file with a spec (a path, or text the model wrote), list nodes in a compact
+   line format, get a value in full, locate an offset, read raw hex. A self-contained, single-file,
+   trimmed executable per platform, with a command-line mode for agents without an MCP client.
+   Independent of step 8, so it does not wait for it. Designed in "Step 9 in detail" below.
+
 "Complete" means: every conformance case is either passing or on a written list with a reason,
 the gallery formats agree with the reference compiler, and the laziness tests hold.
 
@@ -1379,6 +1385,174 @@ builds a file holding the format at offset 0 and again at 1 GB, as a **sparse fi
 NTFS otherwise zero-fills the whole gigabyte when the second copy is written. It reads both
 through a counting input wrapped around the mapping and asserts that the read 1 GB in touched only
 the bytes of the format, never the gap.
+
+### Step 9 in detail: the MCP server
+
+A host of Ksyrt that an AI drives: `ksyrt-mcp`, a Model Context Protocol server over stdio that
+opens a file with a spec and answers questions about its structure in compact text. Shipped as a
+self-contained, single-file, trimmed executable per platform, because its users mostly have no
+.NET installed. It is a host like Argonaut: nothing in `Ksyrt` references it, and it reaches the
+runtime only through the public API.
+
+**Projects.** `Ksyrt.Mcp/` (an exe, `AssemblyName` `ksyrt-mcp`, namespace `Ksyrt.Mcp`) and
+`Ksyrt.Mcp.Tests/`, both in `Ksyrt.slnx`. The server references the `Ksyrt` project (the package
+when built outside the repository is a later concern) and the official C# SDK,
+`ModelContextProtocol`. Folders by concern, as in the core:
+
+| Folder | Holds |
+|---|---|
+| `Sessions` | the table of open trees by handle, each tree's input and spec, eviction, closing |
+| `Paths` | parsing a node path, and finding the node it names |
+| `Listing` | the text format: a node's line, a listing to a depth with windows, a value rendered in full |
+| `Tools` | the MCP tools, thin: argument checks, then `Sessions`, `Paths` and `Listing` |
+| `Commands` | the command line: no arguments runs the server, a subcommand runs one query and exits |
+| `Files` | where a file may be opened from: the `--root` folders |
+
+**Why a resident server, not one process a query.** A process a query would load the spec and
+place everything again each time and lose every memo and checkpoint, so a deep `repeat` would be
+walked on every call. The server opens a tree once and answers any number of queries over it,
+which is what the lazy core is built for.
+
+**The tools.** Arguments are JSON from the client; every result is one text block.
+
+- `open(file, spec_file?, spec_text?, import_dirs?)` - maps `file` (`MappedInputSource`), loads
+  the spec from a path or from text (exactly one), resolves imports through
+  `DirectoryImportResolver` over the spec file's folder and then `import_dirs`, opens the tree,
+  and returns a handle (`t1`, `t2`, ...) followed by the root listed to depth 1. The spec's
+  diagnostics come first, one line each with line and column, and `KsySpec.Check()` runs so a
+  spec the model wrote is told everything wrong with it at once. A spec with errors still opens
+  when it loads: its broken attributes fail on their nodes, which is useful to see. `spec_text`
+  is what lets a model write a spec for an unknown format, open it, read what fails, and fix it.
+- `list(handle, path?, depth=1, skip=0, take=50)` - the node at `path` (the root by default) and
+  its children to `depth`, an array's elements windowed by `skip`/`take` (the window applies to
+  the array at `path`; arrays deeper down show their first `take` and say how many more there
+  are).
+- `get(handle, path, max_bytes=4096)` - one node in full: its line, then its `doc`, its value
+  unshortened up to `max_bytes` (bytes as hex pairs, 32 a row with the offset; a string whole),
+  its error with its cause chain, and for a processed attribute the raw range it decodes from.
+- `locate(handle, offset)` - the path of nodes at a byte offset, outermost first, one line each
+  (`KsTree.Locate`).
+- `hex(handle, offset, length=256)` - raw bytes of the input, at most 4096, 16 a row with the
+  offset, for what the spec does not cover.
+- `close(handle)`.
+
+Offsets in arguments are decimal or `0x` hexadecimal. A bad handle, path or argument is a tool
+error (`McpException`) saying what was wrong and what is accepted; nothing about the file or the
+spec is ever a tool error - it is in the listing, on its node, as everywhere in Ksyrt.
+
+**Paths.** `header.entries[3].name`, the form models already know, and also the node's own
+`Path` form, `/header/entries/3/name`, so a path a listing printed can be passed straight back.
+The empty path and `/` are the root. A name that is not a member is a tool error listing the
+members it could have been.
+
+**The text format: one line a node, not JSON.** JSON repeats every key on every node; a line
+says the same in a third of the tokens. Indented two spaces a level:
+
+```
+png  @0+2048
+  magic  bytes  @0+8  = 89 50 4E 47 0D 0A 1A 0A
+  ihdr_len  u4  @8+4  = 13
+  ihdr  ihdr_chunk  @16+13
+  chunks  chunk[]  @33  count 7  [0..6]
+    [0]  chunk  @33+25
+    ...
+  version  u1  @4+1  = 3 (v3)
+  name  str  @40+12  = "hello wor..." (+40 chars)
+  flags  b3  @12.5+3b  = 5
+  extra  extra_t  absent
+  body  body_t  @64+1000  ! ValidationNotEqualError: not equal, expected [1 0], but got [0 0]
+  tail  u4  incomplete
+  big  item[]  @2048  count ≥ 1000, pending
+```
+
+- **Name, type, range, value.** Two spaces between fields. The range is `@offset+length` in
+  decimal, `@offset` alone when the end is not known, `@byte.bit+bits b` for a bit field. The
+  value follows `=`: an integer in decimal, an enum's integer and its member's name, a float, a
+  boolean, a string quoted (JSON escapes) and cut at 64 characters, bytes as hex pairs cut at 16
+  bytes; what was cut says how much more there is. `get` shows a value whole.
+- **No value**: `absent` (a false `if`, no matching case), `pending` (the call's budget ran out:
+  ask for that node), `incomplete` (bytes past the end), or `! <code>: <message>` for an error.
+- **Arrays** say `count n` when known, `count ≥ n` with `pending` when the walk stopped, and the
+  window shown, `[skip..last]`, then `... n more` after the window.
+- **Objects** show their `seq` attributes, then instances, as `KsNode.Children` gives them.
+  Instances are evaluated only when listed, which is the point of listing them, and each runs
+  under the call's budget like everything else.
+- **A response is capped** at 16,000 characters. A listing that would pass it stops at a whole
+  line and ends with `... truncated: list <path> with a smaller depth or take`.
+
+**Budgets and settling.** Each call makes its own `KsBudget` (256 MB read, 1,000,000 steps),
+installed by reading through `node.Budgeted(budget)`. Before rendering, the call settles the one
+node it was asked about - `KsTree.Settle(node, stopping)` with a `CancellationTokenSource` of 10
+seconds - so the node asked for is finished whenever it can be, and only the nodes around it can
+come back pending. A pending node in a listing is the model's cue to ask for that node. Nothing
+runs between calls: the server is a host with no screen to keep drawing, and the tree's memos keep
+what each call worked out.
+
+**Sessions.** A handle table in a `ConcurrentDictionary`; at most 16 trees open, the least
+recently used closed when a 17th opens (its handle then answers "closed, open it again"). The
+client may send calls concurrently, and closing a tree while another call reads it is the one race
+the server owns, so each session has a `SemaphoreSlim(1)`: calls on one tree run one at a time,
+and calls on different trees run in parallel. That lock is the server's, a host's choice; the core
+stays lock-free. A session opened the input and the tree, so it disposes both, tree first
+(Ownership table). On shutdown every session is closed.
+
+**Where files may come from.** `--root <dir>` (repeatable) restricts `file`, `spec_file` and
+`import_dirs` to paths under those folders, after resolving `..` and symbolic links. With no
+`--root` any path the process can read is allowed, and the server says so on stderr at start. The
+README's setup recommends a root.
+
+**The command line.** With no subcommand, `ksyrt-mcp [--root <dir>]...` runs the stdio server.
+Subcommands run one query and exit, for agents with a shell and no MCP client, and for the smoke
+tests: `ksyrt-mcp list <file> <spec> [path] [--depth n] [--skip n] [--take n]`, `get <file>
+<spec> <path> [--max-bytes n]`, `locate <file> <spec> <offset>`, `hex <file> <offset> [length]`,
+`check <spec>` (diagnostics only). Same rendering, same budgets, same caps; output on stdout, a
+usage error on stderr with exit code 2. stdout is the MCP channel in server mode, so the server
+logs only to stderr.
+
+**Publishing.** `PublishSingleFile`, `SelfContained`, `PublishTrimmed` (`TrimMode` full),
+`InvariantGlobalization` (Kaitai's encodings come from `CodePagesEncodingProvider`, not ICU),
+`EnableCompressionInSingleFile`, and `IsAotCompatible` on the project so the trim analyzers run in
+every build and their warnings fail it. Not native AOT: trimmed IL is what was asked for and is
+what the trim analysis covers. The SDK's tools are registered with `WithTools<KsyrtTools>()` and a
+`JsonSerializerContext`, never by scanning the assembly, so the trimmer sees them. The YAML loader
+reads with YamlDotNet's `Parser` and no deserializer, so it is trim-safe by construction; the
+published-binary tests prove it rather than assume it.
+
+**Tests** (`Ksyrt.Mcp.Tests`, mirroring the folders):
+
+- `Paths`: both forms, the root, escapes of bad input, a missing member's error naming the members.
+- `Listing`: each line shape above against small specs built in tests (every value kind, absent,
+  failed, incomplete over a short input, pending under a tiny budget, bit fields, enums, windows,
+  truncation, the response cap), and a gallery format (png) listed to depth 2 against a committed
+  expected text, so a change to the format is a visible diff.
+- `Sessions`: handles, eviction of the least recently used, a closed handle's answer, close
+  disposing the input (the file can be deleted afterwards on Windows), concurrent calls on one
+  handle and on two.
+- `Files`: roots allow and refuse, `..` and a symbolic link out of a root refused.
+- `Tools`: each tool through the SDK's in-memory client and server pair, including `spec_text`
+  with an error (diagnostic shown, tree still open) and a bad handle (a tool error).
+- **`Published`**: run only when `KSYRT_MCP_EXE` names a published binary. Each subcommand over
+  a gallery format and sample, comparing with the in-process output; `check` on every gallery
+  spec (the YAML loader, imports and `Check` under trimming); a `str` in a legacy encoding read
+  (code pages under trimming and invariant globalization); and one MCP session over stdio -
+  `initialize`, `tools/list`, `open`, `list`, `get`, `close` - with JSON-RPC written by the test.
+
+**CI.** A `server` job in `build.yml`, a matrix of `win-x64` on Windows, `linux-x64` on Ubuntu and
+`osx-arm64` on macOS: publish, check the binary's size is under 40 MB (a guard against trimming
+quietly turning off), run `Ksyrt.Mcp.Tests` with `KSYRT_MCP_EXE` set, and upload the binary as an
+artifact. `linux-arm64` and `win-arm64` are published on Ubuntu too and uploaded, untested, which
+the README says. On a tag, the release job attaches the five binaries to the GitHub release, as
+`ksyrt-mcp-<version>-<rid>` (`.exe` on Windows). The server's version is the core's.
+
+**README.** A section "Use it from an AI": what the server does, downloading the binary, a client
+configuration (`claude mcp add ksyrt -- /path/to/ksyrt-mcp --root ~/data` and the JSON form), the
+tools in one line each, the line format in a short example, and the command-line mode.
+
+**Not in this step**, listed so they are not forgotten: an `eval` tool (a Kaitai expression
+against a node, which needs a public way to evaluate an expression in a node's scope); a `dump`
+tool over `KsDump` for a small subtree as JSON; a `dotnet tool` package for users who do have
+.NET; macOS signing and notarisation (an unsigned binary needs `xattr -d com.apple.quarantine`,
+which the README says).
 
 ## Open questions
 
