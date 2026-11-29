@@ -56,7 +56,9 @@ imports (16), opaque types (2), and one debug-mode case. Next: step 5, large-fil
 - **It never blocks and never throws out of the tree API.** A value needing more work than the
   caller allowed comes back pending; one that cannot be read comes back as an error on its node,
   and the rest stays readable - the way the Kaitai web IDE shows a partial parse.
-- **It targets the current Kaitai language (0.11)** and lists what it does not support.
+- **It targets the current Kaitai language (0.11)** and lists what it does not support. Kaitai
+  2.0 (alpha since 2026-11-26) is a second language a spec can be read as, chosen when the spec
+  is loaded - see "Language versions".
 
 ## The input
 
@@ -519,6 +521,66 @@ characters, so a UTF-8 span API would only decode first.
   and styles, `\n` line ends everywhere; comments are not kept. A written spec loads back to the
   same content (`SameContent`: positions and meaning-neutral quoting ignored).
 
+### Language versions
+
+Kaitai Struct 2.0.0-alpha.1 (2026-11-26) breaks the language in a few places; everything else it
+changes also goes into the next 1.x release. So there are two languages, and 0.x and 1.x are one
+of them:
+
+```csharp
+public enum KsLanguage { V1, V2 }    // V1: 0.x and 1.x, which agree
+```
+
+**What 2.0 changes, for an interpreter** (from the announcement and the compiler's release notes;
+re-check against the final release):
+
+- **Enums** declare their underlying integer type in `type` and list their entries under
+  `values`; the 0.x form (a bare map of numbers to names) is rejected. An enum's values must fit
+  its type, and a field may use an enum only if its integer type fits the enum's. Enums gain
+  `doc` and `doc-ref`.
+- **Integer typing in expressions.** A literal takes the smallest type that fits (0..127 `s1`,
+  128..255 `u1`, then the first of `s4`, `u4`, `s8`, `u8`); operands narrower than 32 bits are
+  promoted to `s4` (except in `?:`); mixing a signed operand with `u4` or `u8` is an error, except
+  `s8` with `u4`; negating an unsigned value, a literal outside 64 bits, and a constant shift past
+  the promoted width are errors. Only a plain literal takes its type from its value (`~1` is
+  `s4`).
+- **Bit fields** (`bX`) are stored in the smallest unsigned type that fits (`b12` is `u2`), not
+  `u8`. This changes results, not only what compiles: a 0.11 spec doing 64-bit arithmetic on a
+  `b12` can compile under 2.0 and mean something else.
+- **Not a change for an interpreter**: byte-aligned reads after bit reads now align in the
+  runtimes rather than in generated code. The semantics are the same, and Ksyrt already does what
+  the generated code did.
+- **Imports**: the compiler no longer bundles the format library, so an absolute import
+  (`/common/vlq_base128_le`) resolves only through the host's import resolver.
+
+**The language belongs to the spec, not to an input.** It changes how a spec compiles - the enum
+reader, the checker's integer rules, a bit field's type - and a spec is loaded once and opened
+over many inputs. So it is decided at `KsySpec.Load`, never at `Open`:
+
+```csharp
+var spec = KsySpec.Load(text, new SpecOptions { AssumedLanguage = KsLanguage.V1 });
+spec.Language          // what the spec is read as
+spec.LanguageSource    // Declared, Inferred or Assumed: where that came from, for a host to show
+```
+
+**Which language a spec is read as**, first answer wins:
+
+1. **`meta/ks-version`, when present.** In 0.x it is the minimum compiler version the spec
+   needs, so below 2 is V1 and 2 or above is V2. (To confirm against 2.0's documentation or
+   compiler source: neither the announcement nor the release notes say what `ks-version` means in
+   2.0, whether it becomes required, or what its absence means.)
+2. **The spec's own syntax.** An enum with `type` and `values` can only be V2; an enum that is a
+   bare map of numbers can only be V1. Most specs have enums, so most are settled here. A spec
+   with both forms is a diagnostic, not a guess.
+3. **`SpecOptions.AssumedLanguage`**, V1 by default, because the format gallery and every spec
+   written so far is 0.x. Integer typing cannot be detected - the same expression is valid in
+   both and means different things - and that is the case the option is for.
+
+**One engine, switched where the languages differ**: the enum reader in `Specs`, a typing-rules
+object the checker and evaluator take in `Expressions`, and a bit field's storage type. Never a
+forked copy of a feature. Kaitai's test suite for 2.0 is vendored beside the 0.11 one with a pass
+list of its own, and every 0.11 conformance case keeps passing as V1.
+
 ## Testing
 
 Almost none of the expected values are written by hand:
@@ -595,9 +657,18 @@ Each step ends with its tests passing and the package usable for what it covers.
    `Ksyrt.Storage`: `TempFileSpillStore` and `MappedInputSource` (wanted earlier by tests and the
    README example, so it may land with step 4); tests that a store's files are gone once its
    buffers and the store are disposed, and that a store which never receives a spill creates none.
+   **Ready for 2.0**, small and cheap: `meta/ks-version` read, `spec.Language` and
+   `LanguageSource` (always V1 until step 8), and a spec in 2.0's enum syntax (or declaring
+   `ks-version: 2` or above) loads with one clear diagnostic - "Kaitai Struct 2.0 specs are not
+   supported yet" - rather than unknown-key errors.
 7. **Complete.** The `ksdump`-shaped JSON writer, the gallery agreement tests, robustness tests,
    benchmarks, the README's list of what is unsupported and where Ksyrt differs, the README's
    usage example (below), a first package release.
+8. **Kaitai Struct 2.0**, once 2.0 reaches beta (its integer rules are still work in progress in
+   the alpha, so building against them earlier would be built twice). `KsLanguage.V2` end to end
+   as "Language versions" describes: the enum syntax, the integer typing rules in the checker and
+   the evaluator, bit fields' storage types, `SpecOptions.AssumedLanguage`, and the 2.0 test suite
+   vendored with its own pass list. The YAML writer writes a spec in the language it was read as.
 
 "Complete" means: every conformance case is either passing or on a written list with a reason,
 the gallery formats agree with the reference compiler, and the laziness tests hold.
