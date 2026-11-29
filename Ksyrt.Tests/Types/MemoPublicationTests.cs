@@ -52,10 +52,18 @@ public class MemoPublicationTests
         "KsArray.walk",
         "KsArray.whole",
 
+        // KsArray.recent: an immutable array of immutable blocks, replaced by Interlocked.CompareExchange, read with Volatile.Read.
+        "KsArray.recent",
+
+        // KsArray.children: the dictionary is made once by Interlocked.CompareExchange and is itself thread-safe.
+        "KsArray.children",
+
         // KsArray.walking: [ThreadStatic], the walk this thread is in the middle of; and that walk's own
         // progress record, written only by that thread.
         "KsArray.walking",
-        "<Starts>k__BackingField",
+        "<Checkpoints>k__BackingField",
+        "<Tail>k__BackingField",
+        "<NextStart>k__BackingField",
         "<Reached>k__BackingField",
     };
 

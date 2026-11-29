@@ -31,14 +31,23 @@ internal enum ArrayStatus : byte
 /// arithmetic (<c>expr</c> of elements whose size the spec fixes - element <i>i</i> is at
 /// <c>start + i × size</c>, with nothing stored).
 ///
-/// <para>A walk's progress is kept as an immutable snapshot of the start of every element reached so
-/// far, published by compare-and-swap and only ever replaced by one that reached further; two
-/// threads walking at once can only do the same work twice, and write the same starts into
-/// the same places. This is the simple forward resolution: memory is eight bytes per element
-/// walked. The checkpointed and look-back forms of the plan replace the snapshot, not its callers.</para>
+/// <para>A walk's progress is an immutable snapshot, published by compare-and-swap and only ever
+/// replaced by one that reached further; two threads walking at once can only do the same work
+/// twice, and write the same values into the same places. It keeps a <i>checkpoint</i> every
+/// <see cref="BlockSize"/> elements (the element's start) and the starts of the block it is in, so
+/// memory is eight bytes per thousand elements, and the starts of the few blocks last stepped
+/// through are kept as well (<see cref="RecentBlockLimit"/>), so drawing consecutive rows costs one
+/// walk of a block per <see cref="BlockSize"/> rows. Element <i>i</i> is found from checkpoint
+/// <c>i / BlockSize</c> and at most <c>BlockSize - 1</c> placements forward.</para>
 /// </summary>
 internal sealed class KsArray : IExpressionArray, IChildCache
 {
+    /// <summary>How many elements a checkpoint covers: the walk records where every <c>BlockSize</c>th element starts.</summary>
+    public const int BlockSize = 1024;
+
+    /// <summary>How many blocks of element starts an array keeps beyond the one its walk is in.</summary>
+    public const int RecentBlockLimit = 4;
+
     /// <summary>The walk this thread is in the middle of, so an expression the walk evaluates can ask about the elements it has already placed.</summary>
     [ThreadStatic]
     private static InProgress? walking;
@@ -49,9 +58,10 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     private readonly KsStream io;
     private readonly long startBits;
     private readonly bool isArithmetic;
-    private readonly ConcurrentDictionary<long, KsObject> children = new();
+    private ConcurrentDictionary<long, KsObject>? children;
     private CountMemo? count;
     private Walk? walk;
+    private Block[] recent = [];
     private PlacementBox? whole;
 
     public KsArray(KsObject owner, AttributeDefinition attribute, AttributePlan plan, KsStream io, long startBits)
@@ -89,14 +99,22 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         }
     }
 
+    /// <summary>What the walk keeps: how many checkpoints it has recorded and how many recent blocks it holds.</summary>
+    public (long Checkpoints, int RecentBlocks) MemoryKept()
+        => (Volatile.Read(ref this.walk) is { } kept ? (kept.Count >> 10) + 1 : 0, Volatile.Read(ref this.recent).Length);
+
     /// <inheritdoc/>
     AttributeDefinition IChildCache.Attribute => this.Attribute;
 
     /// <inheritdoc/>
-    public KsObject? FindChild(long index) => this.children.TryGetValue(index, out var child) ? child : null;
+    public KsObject? FindChild(long index) => Volatile.Read(ref this.children) is { } kept && kept.TryGetValue(index, out var child) ? child : null;
 
     /// <inheritdoc/>
-    public KsObject AddChild(long index, KsObject child) => this.children.GetOrAdd(index, child);
+    public KsObject AddChild(long index, KsObject child)
+    {
+        var kept = Volatile.Read(ref this.children) ?? Interlocked.CompareExchange(ref this.children, new ConcurrentDictionary<long, KsObject>(), null) ?? this.children!;
+        return kept.GetOrAdd(index, child);
+    }
 
     /// <inheritdoc/>
     public KsEvaluation Count()
@@ -138,7 +156,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             return known.Error is null ? ArrayStatus.Done : ArrayStatus.Failed;
         }
 
-        var status = this.Advance(long.MaxValue, out var snapshot);
+        var status = this.Advance(long.MaxValue, long.MaxValue, out var snapshot);
         if (status == ArrayStatus.Incomplete || snapshot.End == WalkEnd.Open)
         {
             return ArrayStatus.Incomplete;
@@ -164,14 +182,14 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         }
         else
         {
-            var status = this.Advance(long.MaxValue, out var snapshot);
+            var status = this.Advance(long.MaxValue, long.MaxValue, out var snapshot);
             if (status == ArrayStatus.Incomplete || snapshot.End == WalkEnd.Open)
             {
                 return Placement.NotArrived;
             }
 
             made = snapshot.End == WalkEnd.Complete
-                ? Placement.Placed(this.startBits, snapshot.Starts[snapshot.Count], -1, null)
+                ? Placement.Placed(this.startBits, snapshot.NextStart, -1, null)
                 : Placement.Failed(this.startBits, snapshot.Error!);
         }
 
@@ -212,10 +230,14 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         }
         else
         {
-            var status = this.Advance(index, out var snapshot);
+            var status = this.Advance(index, long.MaxValue, out var snapshot);
             if (index < snapshot.Count)
             {
-                start = snapshot.Starts[index];
+                var found = this.StartOf(snapshot, index, out start);
+                if (found != ArrayStatus.Done)
+                {
+                    return found;
+                }
             }
             else if (status == ArrayStatus.Incomplete)
             {
@@ -226,8 +248,8 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 // The walk got as far as this element's start and could not place it.
                 error = snapshot.Error;
                 placement = snapshot.FailedInside
-                    ? Placement.FailedWithin(snapshot.Starts[index], snapshot.Error!)
-                    : Placement.Failed(snapshot.Starts[index], snapshot.Error!);
+                    ? Placement.FailedWithin(snapshot.NextStart, snapshot.Error!)
+                    : Placement.Failed(snapshot.NextStart, snapshot.Error!);
                 return ArrayStatus.Failed;
             }
             else
@@ -364,11 +386,11 @@ internal sealed class KsArray : IExpressionArray, IChildCache
 
     /// <summary>
     /// Walks forward until element <paramref name="wanted"/> has been placed (<see cref="long.MaxValue"/>:
-    /// until the array ends), publishing what it reached. <paramref name="snapshot"/> is the furthest
-    /// walk known afterwards; the status is <see cref="ArrayStatus.Incomplete"/> when it stopped for bytes
-    /// that have not arrived.
+    /// until the array ends) or the next element would start at or after <paramref name="stopBits"/>,
+    /// publishing what it reached. <paramref name="snapshot"/> is the furthest walk known afterwards;
+    /// the status is <see cref="ArrayStatus.Incomplete"/> when it stopped for bytes that have not arrived yet.
     /// </summary>
-    private ArrayStatus Advance(long wanted, out Walk snapshot)
+    internal ArrayStatus Advance(long wanted, long stopBits, out Walk snapshot)
     {
         var running = walking;
         if (running is not null && ReferenceEquals(running.Array, this))
@@ -378,30 +400,30 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             // the same ones any walk places, so they can be answered; the current one and the
             // ones after it depend on the answer being asked for.
             snapshot = wanted < running.Reached
-                ? new Walk(running.Starts, running.Reached, WalkEnd.Open, null)
-                : new Walk(running.Starts, running.Reached, WalkEnd.Failed, KsError.Expression("An element of an array cannot depend on itself or on a later element."));
+                ? new Walk(running.Checkpoints, running.Reached, running.NextStart, running.Tail, WalkEnd.Open, null)
+                : new Walk(running.Checkpoints, running.Reached, running.NextStart, running.Tail, WalkEnd.Failed, KsError.Expression("An element of an array cannot depend on itself or on a later element."));
             return ArrayStatus.Done;
         }
 
-        var current = Volatile.Read(ref this.walk) ?? new Walk([this.startBits, 0], 0, WalkEnd.Open, null);
+        var current = Volatile.Read(ref this.walk) ?? this.FirstWalk();
         snapshot = current;
-        if (current.End != WalkEnd.Open || current.Count > wanted)
+        if (current.End != WalkEnd.Open || current.Count > wanted || current.NextStart >= stopBits)
         {
             return ArrayStatus.Done;
         }
 
         if (!KsObject.Enter())
         {
-            snapshot = new Walk(current.Starts, current.Count, WalkEnd.Failed, KsObject.Limit());
+            snapshot = new Walk(current.Checkpoints, current.Count, current.NextStart, current.Tail, WalkEnd.Failed, KsObject.Limit());
             return ArrayStatus.Done;
         }
 
-        var progress = new InProgress(this, current.Starts, current.Count);
+        var progress = new InProgress(this, current);
         var outer = walking;
         walking = progress;
         try
         {
-            return this.WalkForward(wanted, current, progress, out snapshot);
+            return this.WalkForward(wanted, stopBits, current, progress, out snapshot);
         }
         finally
         {
@@ -410,11 +432,20 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         }
     }
 
-    private ArrayStatus WalkForward(long wanted, Walk current, InProgress progress, out Walk snapshot)
+    private Walk FirstWalk()
+    {
+        var tail = new long[BlockSize + 1];
+        tail[0] = this.startBits;
+        return new Walk([this.startBits], 0, this.startBits, tail, WalkEnd.Open, null);
+    }
+
+    private ArrayStatus WalkForward(long wanted, long stopBits, Walk current, InProgress progress, out Walk snapshot)
     {
         snapshot = current;
-        var starts = current.Starts;
+        var checkpoints = current.Checkpoints;
+        var tail = current.Tail;
         var reached = current.Count;
+        var next = current.NextStart;
         var end = WalkEnd.Open;
         KsError? failure = null;
         var stoppedForBytes = false;
@@ -440,9 +471,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
 
         var context = new EvaluationContext(this.owner, this.startBits);
         var walkChildren = new TransientChildren(this.Attribute);
-        while (end == WalkEnd.Open && reached <= wanted)
+        while (end == WalkEnd.Open && reached <= wanted && next < stopBits)
         {
-            var start = starts[reached];
+            var start = next;
             context.CursorBits = start;
             context.Index = reached;
             context.Current = null;
@@ -529,26 +560,134 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 finished = condition.Result.AsBoolean();
             }
 
-            if (starts.Length < reached + 2)
+            next = placement.EndBits;
+            reached++;
+            var slot = (int)(reached & (BlockSize - 1));
+            tail[slot == 0 ? BlockSize : slot] = next;
+            if (slot == 0)
             {
-                var larger = new long[Math.Max(16, starts.Length * 2)];
-                Array.Copy(starts, larger, reached + 1);
-                starts = larger;
+                // A block is done: its starts are kept as a recent block, and the next one begins here.
+                this.Remember(new Block((reached >> 10) - 1, tail));
+                var block = (int)(reached >> 10);
+                if (block >= checkpoints.Length)
+                {
+                    var larger = new long[Math.Max(16, checkpoints.Length * 2)];
+                    Array.Copy(checkpoints, larger, checkpoints.Length);
+                    checkpoints = larger;
+                }
+
+                checkpoints[block] = next;
+                tail = new long[BlockSize + 1];
+                tail[0] = next;
             }
 
-            starts[reached + 1] = placement.EndBits;
-            reached++;
-            progress.Starts = starts;
+            progress.Checkpoints = checkpoints;
+            progress.Tail = tail;
             progress.Reached = reached;
+            progress.NextStart = next;
             if (finished)
             {
                 end = WalkEnd.Complete;
             }
         }
 
-        var reachedWalk = new Walk(starts, reached, end, failure, failedInside);
+        var reachedWalk = new Walk(checkpoints, reached, next, tail, end, failure, failedInside);
         snapshot = end == WalkEnd.Failed && KsObject.IsTransient(failure) ? reachedWalk : this.Publish(reachedWalk);
         return stoppedForBytes && snapshot.End == WalkEnd.Open ? ArrayStatus.Incomplete : ArrayStatus.Done;
+    }
+
+    /// <summary>Where element <paramref name="index"/>, which the walk <paramref name="walked"/> has reached, starts: from the block it is in, or one stepped through for it.</summary>
+    private ArrayStatus StartOf(Walk walked, long index, out long start)
+    {
+        var tailBase = (walked.Count >> 10) << 10;
+        if (index >= tailBase)
+        {
+            start = walked.Tail[index - tailBase];
+            return ArrayStatus.Done;
+        }
+
+        var wanted = index >> 10;
+        foreach (var block in Volatile.Read(ref this.recent))
+        {
+            if (block.Index == wanted)
+            {
+                start = block.Starts[index & (BlockSize - 1)];
+                return ArrayStatus.Done;
+            }
+        }
+
+        var stepped = this.StepBlock(walked, wanted, out var made);
+        start = stepped == ArrayStatus.Done ? made![index & (BlockSize - 1)] : 0;
+        return stepped;
+    }
+
+    /// <summary>
+    /// Places the elements of block <paramref name="blockIndex"/> one after the other from its
+    /// checkpoint, keeping where each starts as a recent block.
+    /// </summary>
+    private ArrayStatus StepBlock(Walk walked, long blockIndex, out long[]? starts)
+    {
+        starts = null;
+        if (!KsObject.Enter())
+        {
+            return ArrayStatus.Failed;
+        }
+
+        try
+        {
+            var made = new long[BlockSize + 1];
+            var at = walked.Checkpoints[blockIndex];
+            var context = new EvaluationContext(this.owner, at);
+            var stepChildren = new TransientChildren(this.Attribute);
+            var first = blockIndex << 10;
+            for (var j = 0; j < BlockSize; j++)
+            {
+                made[j] = at;
+                context.CursorBits = at;
+                context.Index = first + j;
+                context.Current = null;
+                var placement = ElementReader.Place(this.owner, this.plan, this.element, this.io, at, context, stepChildren, first + j);
+                if (placement.State != PlacementState.Placed && placement.State != PlacementState.Absent)
+                {
+                    return placement.State == PlacementState.Incomplete ? ArrayStatus.Incomplete : ArrayStatus.Failed;
+                }
+
+                at = placement.EndBits;
+            }
+
+            made[BlockSize] = at;
+            this.Remember(new Block(blockIndex, made));
+            starts = made;
+            return ArrayStatus.Done;
+        }
+        finally
+        {
+            KsObject.Leave();
+        }
+    }
+
+    /// <summary>Keeps <paramref name="block"/> among the recent ones, dropping the oldest beyond <see cref="RecentBlockLimit"/>.</summary>
+    private void Remember(Block block)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref this.recent);
+            foreach (var kept in current)
+            {
+                if (kept.Index == block.Index)
+                {
+                    return;
+                }
+            }
+
+            var made = new Block[Math.Min(current.Length + 1, RecentBlockLimit)];
+            made[0] = block;
+            Array.Copy(current, 0, made, 1, made.Length - 1);
+            if (Interlocked.CompareExchange(ref this.recent, made, current) == current)
+            {
+                return;
+            }
+        }
     }
 
     /// <summary>Keeps <paramref name="reached"/> unless another thread kept a walk that reached as far or further; returns the one kept.</summary>
@@ -570,13 +709,17 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     }
 
     /// <summary>A walk under way on this thread: how far it has placed, for a nested question about its own array.</summary>
-    private sealed class InProgress(KsArray array, long[] starts, long reached)
+    private sealed class InProgress(KsArray array, Walk from)
     {
         public KsArray Array { get; } = array;
 
-        public long[] Starts { get; set; } = starts;
+        public long[] Checkpoints { get; set; } = from.Checkpoints;
 
-        public long Reached { get; set; } = reached;
+        public long[] Tail { get; set; } = from.Tail;
+
+        public long Reached { get; set; } = from.Count;
+
+        public long NextStart { get; set; } = from.NextStart;
     }
 
     private sealed class CountMemo(long number, KsError? error)
@@ -586,25 +729,41 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         public KsError? Error { get; } = error;
     }
 
+    /// <summary>The starts of the <see cref="BlockSize"/> elements of one block, and where the next block starts.</summary>
+    private sealed class Block(long index, long[] starts)
+    {
+        public long Index { get; } = index;
+
+        public long[] Starts { get; } = starts;
+    }
+
     /// <summary>
-    /// How far a walk has got: <c>Starts[i]</c> is the bit element <c>i</c> starts at, for <c>i</c>
-    /// up to <see cref="Count"/> (the start of the element after the last reached). Slots past that
-    /// may hold the same values another walk wrote, which is harmless: every walk computes the same.
+    /// How far a walk has got, immutable: <c>Count</c> elements have been placed and element
+    /// <c>Count</c> starts at <c>NextStart</c>. <c>Checkpoints[k]</c> is where element
+    /// <c>k * BlockSize</c> starts, for every <c>k</c> up to <c>Count / BlockSize</c>; <c>Tail</c>
+    /// holds the starts of the elements of the block the walk is in, from its first to element
+    /// <c>Count</c>. Slots past those may hold what another walk wrote, which is harmless: every
+    /// walk computes the same.
     /// </summary>
-    private sealed class Walk(long[] starts, long count, WalkEnd end, KsError? error, bool failedInside = false)
+    internal sealed class Walk(long[] checkpoints, long count, long nextStart, long[] tail, WalkEnd end, KsError? error, bool failedInside = false)
     {
         public bool FailedInside { get; } = failedInside;
 
-        public long[] Starts { get; } = starts;
+        public long[] Checkpoints { get; } = checkpoints;
 
         public long Count { get; } = count;
+
+        public long NextStart { get; } = nextStart;
+
+        public long[] Tail { get; } = tail;
 
         public WalkEnd End { get; } = end;
 
         public KsError? Error { get; } = error;
     }
 
-    private enum WalkEnd : byte
+    /// <summary>How a walk ended, or that it has not.</summary>
+    internal enum WalkEnd : byte
     {
         Open,
         Complete,
