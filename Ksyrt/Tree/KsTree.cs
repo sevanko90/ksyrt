@@ -21,7 +21,8 @@ namespace Ksyrt.Tree;
 public sealed class KsTree : IDisposable
 {
     private int disposed;
-    private readonly System.Collections.Concurrent.ConcurrentQueue<Processing.ISpillBuffer> spills = new();
+    /// <summary>The spill buffers this tree's decodes published, newest first, as one immutable list replaced by compare-and-swap; <see cref="SpillList.Closed"/> once the tree is disposed. Null until something spills, so a tree that never spills allocates nothing for it.</summary>
+    private SpillList? spills;
     private StructureWalk? walk;
     private readonly KsIndexSnapshot? adopted;
 
@@ -162,24 +163,44 @@ public sealed class KsTree : IDisposable
         }
     }
 
-    /// <summary>The buffers the store opened for this tree's decoded attributes are Ksyrt's, so they go with it. Each is dequeued, and so disposed, once, whoever drains.</summary>
+    /// <summary>The buffers the store opened for this tree's decoded attributes are Ksyrt's, so they go with it. The list is taken whole and replaced by the closed marker, so each buffer is disposed once.</summary>
     private void DisposeSpills()
     {
-        while (this.spills.TryDequeue(out var buffer))
+        for (var kept = Interlocked.Exchange(ref this.spills, SpillList.Closed); kept is not null && kept != SpillList.Closed; kept = kept.Next)
         {
-            buffer.Dispose();
+            kept.Buffer!.Dispose();
         }
     }
 
-    /// <summary>Takes a spill buffer a decode made and published: the tree disposes it when it is.</summary>
+    /// <summary>Takes a spill buffer a decode made and published: the tree disposes it when it is, or at once if it already has been.</summary>
     internal void KeepSpill(Processing.ISpillBuffer buffer)
     {
-        this.spills.Enqueue(buffer);
-        if (this.IsDisposed)
+        while (true)
         {
-            // A decode on another thread published after the tree was disposed: nobody else will dispose this.
-            this.DisposeSpills();
+            var before = Volatile.Read(ref this.spills);
+            if (before == SpillList.Closed)
+            {
+                // A decode on another thread published after the tree was disposed: nobody else will dispose this.
+                buffer.Dispose();
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref this.spills, new SpillList(buffer, before), before) == before)
+            {
+                return;
+            }
         }
+    }
+
+    /// <summary>One spill buffer the tree keeps, and the ones kept before it.</summary>
+    private sealed class SpillList(Processing.ISpillBuffer? buffer, SpillList? next)
+    {
+        /// <summary>What the list is once the tree is disposed: anything kept after that is disposed at once.</summary>
+        public static readonly SpillList Closed = new(null, null);
+
+        public Processing.ISpillBuffer? Buffer { get; } = buffer;
+
+        public SpillList? Next { get; } = next;
     }
 }
 
