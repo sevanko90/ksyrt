@@ -7,6 +7,9 @@ name: Build
 # they differ underneath a byte reader: growth races between an input's length and its settled
 # flag surfaced only on Windows in Argonaut, and hosts map files differently on each.
 #
+# The server job publishes ksyrt-mcp, the MCP server, as a self-contained trimmed single file per platform
+# and runs its tests against that binary, because the trimmed program is the one thing no other test sees.
+#
 # A pull request that only changes Markdown skips the suite. If this check is ever made required,
 # move the filter inside the job instead - a workflow skipped by its paths never reports, and a
 # required check would wait forever.
@@ -52,6 +55,65 @@ jobs:
           name: test-results-${{ matrix.os }}
           path: TestResults
 
+  # ksyrt-mcp, published as a self-contained, trimmed, single file for each platform (see Ksyrt.Mcp.csproj).
+  # Where the runner can run it, the Published tests exercise the binary itself: the YAML loader, imports,
+  # code pages and the SDK's JSON all under trimming. The arm64 builds are cross-published on Ubuntu and
+  # uploaded untested, which the README says. The size check guards against trimming quietly turning off.
+  server:
+    name: Server (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64, os: windows-latest, test: true }
+          - { rid: linux-x64, os: ubuntu-latest, test: true }
+          - { rid: osx-arm64, os: macos-latest, test: true }
+          - { rid: linux-arm64, os: ubuntu-latest, test: false }
+          - { rid: win-arm64, os: ubuntu-latest, test: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish
+        shell: bash
+        run: dotnet publish Ksyrt.Mcp/Ksyrt.Mcp.csproj -c Release -r ${{ matrix.rid }} -o publish
+      - name: Name the binary and check its size
+        shell: bash
+        run: |
+          version=$(sed -n 's|.*<VersionPrefix>\(.*\)</VersionPrefix>.*|\1|p' Ksyrt/Ksyrt.csproj)
+          extension=""
+          case "${{ matrix.rid }}" in win-*) extension=".exe" ;; esac
+          mkdir -p upload
+          cp "publish/ksyrt-mcp${extension}" "upload/ksyrt-mcp-${version}-${{ matrix.rid }}${extension}"
+          size=$(wc -c < "publish/ksyrt-mcp${extension}")
+          echo "ksyrt-mcp-${version}-${{ matrix.rid }}${extension}: ${size} bytes"
+          if [ "$size" -ge 40000000 ]; then
+            echo "The binary is 40 MB or more: trimming has probably stopped working." >&2
+            exit 1
+          fi
+      - name: Test the published binary
+        if: matrix.test
+        shell: bash
+        run: |
+          extension=""
+          case "${{ matrix.rid }}" in win-*) extension=".exe" ;; esac
+          export KSYRT_MCP_EXE="$PWD/publish/ksyrt-mcp${extension}"
+          dotnet test Ksyrt.Mcp.Tests/Ksyrt.Mcp.Tests.csproj -c Release --logger "trx;LogFileName=results.trx" --results-directory TestResults
+      - name: Upload results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-test-results-${{ matrix.rid }}
+          path: TestResults
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ksyrt-mcp-${{ matrix.rid }}
+          path: upload/*
+          if-no-files-found: error
+
   pack:
     name: Pack
     if: (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) || github.event_name == 'workflow_dispatch'
@@ -82,16 +144,17 @@ jobs:
           --api-key "${{ secrets.GITHUB_TOKEN }}"
           --skip-duplicate
 
-  # A release: the tag v0.1.0 packs Ksyrt 0.1.0, with no prerelease suffix, and publishes it. Pushing the tag
-  # is a decision, so nothing here runs until one is pushed.
+  # A release: the tag v0.1.0 packs Ksyrt 0.1.0, with no prerelease suffix, and publishes it, and attaches the
+  # five ksyrt-mcp binaries to the GitHub release of the tag. Pushing the tag is a decision, so nothing here
+  # runs until one is pushed.
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, server]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - uses: actions/checkout@v7
@@ -118,3 +181,17 @@ jobs:
           dotnet nuget push "packages/*.nupkg"
           --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
           --api-key "${{ secrets.GITHUB_TOKEN }}"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ksyrt-mcp-*
+          path: servers
+          merge-multiple: true
+      - name: Attach the server binaries to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l servers
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" --generate-notes
+          fi
+          gh release upload "${GITHUB_REF_NAME}" servers/* --clobber
