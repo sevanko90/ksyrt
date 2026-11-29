@@ -158,16 +158,29 @@ public sealed class KsTree : IDisposable
     {
         if (Interlocked.Exchange(ref this.disposed, 1) == 0)
         {
-            // The buffers the store opened for this tree's decoded attributes are Ksyrt's, so they go with it.
-            while (this.spills.TryDequeue(out var buffer))
-            {
-                buffer.Dispose();
-            }
+            this.DisposeSpills();
+        }
+    }
+
+    /// <summary>The buffers the store opened for this tree's decoded attributes are Ksyrt's, so they go with it. Each is dequeued, and so disposed, once, whoever drains.</summary>
+    private void DisposeSpills()
+    {
+        while (this.spills.TryDequeue(out var buffer))
+        {
+            buffer.Dispose();
         }
     }
 
     /// <summary>Takes a spill buffer a decode made and published: the tree disposes it when it is.</summary>
-    internal void KeepSpill(Processing.ISpillBuffer buffer) => this.spills.Enqueue(buffer);
+    internal void KeepSpill(Processing.ISpillBuffer buffer)
+    {
+        this.spills.Enqueue(buffer);
+        if (this.IsDisposed)
+        {
+            // A decode on another thread published after the tree was disposed: nobody else will dispose this.
+            this.DisposeSpills();
+        }
+    }
 }
 
 /// <summary>Opening a spec over an input.</summary>

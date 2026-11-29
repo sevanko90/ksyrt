@@ -104,7 +104,8 @@ internal sealed class ProcessPlan
         IReadOnlyList<KsValue> arguments = values;
         if (registry is not null && registry.TryGetTransform(this.Name, out var makeTransform))
         {
-            transform = makeTransform(arguments);
+            // A host's transform may throw, and a view's reads cannot report that: it is decoded into a buffer, where the exception fails the node.
+            decoder = new TransformDecoder(makeTransform(arguments));
         }
         else if (registry is not null && registry.TryGetDecoder(this.Name, out var makeDecoder))
         {

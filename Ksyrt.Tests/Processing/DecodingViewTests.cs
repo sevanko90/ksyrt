@@ -19,11 +19,6 @@ public class DecodingViewTests
         }
     }
 
-    private sealed class Throwing : IKsByteTransform
-    {
-        public void Decode(ReadOnlySpan<byte> encoded, long index, Span<byte> decoded) => throw new InvalidOperationException("the cipher broke");
-    }
-
     private static DecodingView Over(int length, IKsByteTransform transform, long rawStart = 0)
         => new(new MemoryInput(new byte[length + (int)rawStart]), rawStart, length, transform);
 
@@ -114,17 +109,4 @@ public class DecodingViewTests
         Assert.Equal(40, view.CopyTo(60, destination));
         Assert.Equal(0, view.CopyTo(100, destination));
     }
-
-    [Fact]
-    public void ATransformThatThrows_ReadsAsShort_AndTheViewSaysWhy()
-    {
-        var view = Over(1000, new Throwing());
-
-        Assert.True(view.GetContiguousSpan(0, 8).IsEmpty);
-        Assert.Equal(0, view.CopyTo(0, new byte[8]));
-        Assert.Equal("the cipher broke", view.Fault);
-    }
-
-    [Fact]
-    public void AViewWithNoFault_SaysNone() => Assert.Null(Over(10, new AddIndex()).Fault);
 }

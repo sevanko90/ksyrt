@@ -86,3 +86,32 @@ internal sealed class ZlibDecoder : IKsDecoder
         }
     }
 }
+
+/// <summary>
+/// A host's <see cref="IKsByteTransform"/> run as a buffered decoder: the raw bytes are read in blocks,
+/// each decoded by the transform and written on, start to end. What the host's transform throws is
+/// caught where every decode's failures are, and fails the node.
+/// </summary>
+internal sealed class TransformDecoder(IKsByteTransform transform) : IKsDecoder
+{
+    private const int Step = 1 << 16;
+
+    /// <inheritdoc/>
+    public void Decode(Stream encoded, IKsDecodedSink decoded, CancellationToken stopping)
+    {
+        var raw = new byte[Step];
+        var output = new byte[Step];
+        long index = 0;
+        int read;
+        while (!stopping.IsCancellationRequested && (read = encoded.Read(raw, 0, raw.Length)) > 0)
+        {
+            transform.Decode(raw.AsSpan(0, read), index, output.AsSpan(0, read));
+            if (!decoded.Write(output.AsSpan(0, read)))
+            {
+                return;
+            }
+
+            index += read;
+        }
+    }
+}

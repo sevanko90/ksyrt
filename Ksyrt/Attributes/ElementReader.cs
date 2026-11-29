@@ -254,11 +254,6 @@ internal static class ElementReader
 
     private static KsError EndOfStream(KsStream io, long byteOffset, long count)
     {
-        if (io.Input is ProcessedInput { Fault: { } fault })
-        {
-            return ProcessPlan.Failed(fault);
-        }
-
         var limit = io.Size(out var size) == ReadStatus.Done ? io.Start + size : io.Input.AvailableLength;
         var available = Math.Max(0, Math.Min(limit, io.Input.AvailableLength) - byteOffset);
         return KsError.EndOfStream($"requested {count} bytes, but only {available} bytes available");

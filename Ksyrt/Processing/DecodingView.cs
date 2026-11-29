@@ -30,7 +30,6 @@ internal sealed class DecodingView : ProcessedInput
     private readonly long length;
     private readonly IKsByteTransform transform;
     private Block[] recent = [];
-    private string? fault;
 
     /// <summary>A view of <paramref name="length"/> bytes decoding the raw bytes from <paramref name="rawStart"/>.</summary>
     /// <param name="raw">The input holding the raw bytes.</param>
@@ -46,13 +45,10 @@ internal sealed class DecodingView : ProcessedInput
     }
 
     /// <inheritdoc/>
-    public override long AvailableLength => this.Fault is null ? this.length : 0;
+    public override long AvailableLength => this.length;
 
     /// <inheritdoc/>
     public override bool LengthSettled => true;
-
-    /// <inheritdoc/>
-    public override string? Fault => Volatile.Read(ref this.fault);
 
     /// <summary>How many blocks are kept now; for tests of the bound.</summary>
     internal int BlocksKept => Volatile.Read(ref this.recent).Length;
@@ -93,10 +89,7 @@ internal sealed class DecodingView : ProcessedInput
                 break;
             }
 
-            if (!this.TryDecode(encoded[..step], offset + done, destination.Slice(done, step)))
-            {
-                break;
-            }
+            this.transform.Decode(encoded[..step], offset + done, destination.Slice(done, step));
 
             done += step;
         }
@@ -129,7 +122,6 @@ internal sealed class DecodingView : ProcessedInput
             if (this.raw.CopyTo(this.rawStart + first, rented.AsSpan(0, count)) < count)
             {
                 ArrayPool<byte>.Shared.Return(rented);
-                this.Fail("the raw bytes could not be read again");
                 return null;
             }
 
@@ -139,11 +131,7 @@ internal sealed class DecodingView : ProcessedInput
         try
         {
             var decoded = new byte[count];
-            if (!this.TryDecode(encoded, first, decoded))
-            {
-                return null;
-            }
-
+            this.transform.Decode(encoded, first, decoded);
             return this.Keep(new Block(number, decoded));
         }
         finally
@@ -154,23 +142,6 @@ internal sealed class DecodingView : ProcessedInput
             }
         }
     }
-
-    /// <summary>Host code runs here, so what it throws is caught and kept as the view's fault.</summary>
-    private bool TryDecode(ReadOnlySpan<byte> encoded, long index, Span<byte> decoded)
-    {
-        try
-        {
-            this.transform.Decode(encoded, index, decoded);
-            return true;
-        }
-        catch (Exception exception)
-        {
-            this.Fail(exception.Message);
-            return false;
-        }
-    }
-
-    private void Fail(string message) => Interlocked.CompareExchange(ref this.fault, message, null);
 
     /// <summary>Adds <paramref name="made"/> to the blocks kept, dropping the oldest past the limit; returns the block that is kept for its number.</summary>
     private Block Keep(Block made)

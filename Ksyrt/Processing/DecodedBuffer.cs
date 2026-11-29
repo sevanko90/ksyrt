@@ -22,9 +22,6 @@ internal sealed class DecodedBuffer(byte[][] chunks, long length) : ProcessedInp
     /// <inheritdoc/>
     public override bool LengthSettled => true;
 
-    /// <inheritdoc/>
-    public override string? Fault => null;
-
     /// <summary>Rents a chunk for a decode in progress.</summary>
     public static byte[] RentChunk() => ArrayPool<byte>.Shared.Rent(ChunkSize);
 
@@ -77,9 +74,6 @@ internal sealed class SpilledBuffer(ISpillBuffer buffer) : ProcessedInput
 
     /// <inheritdoc/>
     public override bool LengthSettled => this.Buffer.LengthSettled;
-
-    /// <inheritdoc/>
-    public override string? Fault => null;
 
     /// <inheritdoc/>
     public override ReadOnlySpan<byte> GetContiguousSpan(long offset, int maxLength) => this.Buffer.GetContiguousSpan(offset, maxLength);

@@ -2,7 +2,6 @@ using Ksyrt.Budgets;
 using Ksyrt.Expressions;
 using Ksyrt.Input;
 using Ksyrt.Processing;
-using Ksyrt.Specs;
 using Ksyrt.Tests.Support;
 using Ksyrt.Tree;
 
@@ -250,17 +249,51 @@ public class ProcessedAttributeTests
     }
 
     [Fact]
-    public void ATransformThatThrowsWhileDecoding_FailsTheNodesThatReadIt_WithItsMessage()
+    public void AHostTransformThatThrows_FailsEveryNodeThatReadsIt_WithItsMessage_InAnyOrder()
     {
         var registry = new KsProcessorRegistry().AddTransform("breaks", _ => new ThrowsWhenRead());
-        const string Ksy = "meta: {id: t}\nseq:\n  - {id: inner, size: 4, process: breaks, type: block}\n  - {id: b, type: u1}\ntypes:\n  block:\n    seq:\n      - {id: a, type: u1}\n";
-        using var tree = Open(Ksy, [1, 2, 3, 4, 5], new ReadOptions { Processors = registry });
+        const string Ksy = "meta: {id: t}\nseq:\n  - {id: packed, size: 4, process: breaks}\n  - {id: b, type: u1}\ninstances:\n  same: {value: 'packed == [1, 2, 3, 4]'}\n  first: {value: 'packed[0]'}\n";
+        var options = new ReadOptions { Processors = registry };
+        var spec = OpenedSpec.Load(Ksy);
+        string Describe(KsNode node)
+        {
+            var value = node.ReadValue();
+            return $"{node.Status}|{node.Error?.Message}|{value}";
+        }
 
-        var a = tree.Root["inner"]["a"];
+        using var forwards = spec.Open(new MemoryInput(new byte[] { 1, 2, 3, 4, 5 }), options);
+        var inOrder = new[] { "packed", "same", "first" }.Select(name => Describe(forwards.Root[name])).ToArray();
+        using var backwards = spec.Open(new MemoryInput(new byte[] { 1, 2, 3, 4, 5 }), options);
+        var reversed = new[] { "first", "same", "packed" }.Select(name => Describe(backwards.Root[name])).Reverse().ToArray();
 
-        Assert.Equal(KsNodeStatus.Failed, a.Status);
-        Assert.Contains("the block broke", a.Error!.Message, StringComparison.Ordinal);
-        Assert.Equal(5, tree.Root["b"].AsInteger());
+        Assert.Equal(inOrder, reversed);
+        Assert.All(inOrder, answer => Assert.Contains("the block broke", answer, StringComparison.Ordinal));
+        Assert.All(inOrder, answer => Assert.StartsWith("Failed|", answer, StringComparison.Ordinal));
+        Assert.Equal(5, forwards.Root["b"].AsInteger());
+    }
+
+    [Fact]
+    public void AHostTransform_IsDecodedIntoABuffer_PendingUnderABudget_UntilSettled()
+    {
+        using var tree = Open("meta: {id: t}\nseq:\n  - {id: items, size: 2, process: 'my_custom_fx(1, true, [0])'}\n", [10, 20]);
+        var node = tree.Root["items"].Budgeted(new KsBudget(1 << 20, 1000));
+
+        Assert.Equal(ExpressionStatus.Pending, node.ReadValue().Status);
+        Assert.Equal(SettleStatus.Done, tree.Settle(tree.Root["items"], CancellationToken.None));
+        Assert.Equal(new byte[] { 11, 21 }, BytesOf(node));
+    }
+
+    [Fact]
+    public void ASpillPublishedAfterTheTreeWasDisposed_IsDisposedAtOnce()
+    {
+        var store = new RecordingSpillStore();
+        var tree = OpenedSpec.Load("meta: {id: t}\nseq:\n  - {id: a, type: u1}\n").Open(new MemoryInput(new byte[] { 1 }));
+        var buffer = (RecordingSpillStore.Buffer)store.Open(1)!;
+        tree.Dispose();
+
+        tree.KeepSpill(buffer);
+
+        Assert.True(buffer.Disposed);
     }
 
     [Fact]

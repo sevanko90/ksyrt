@@ -8,8 +8,11 @@ namespace Ksyrt.Processing;
 
 /// <summary>
 /// A custom processor that changes each byte on its own: byte <i>i</i> of the output depends on
-/// byte <i>i</i> of the input and on <i>i</i> alone, so the output is a view over the input, decoded
-/// a block at a time as it is read, and any size of attribute is readable.
+/// byte <i>i</i> of the input and on <i>i</i> alone. What that buys a host is a simpler interface than
+/// <see cref="IKsDecoder"/>: it is handed spans, not streams, and writes no sink. Ksyrt decodes it into a
+/// buffer, start to end, like a decoder - in <see cref="Tree.KsTree.Settle"/> or on an unbudgeted query,
+/// pending under a host's budget, under the memory cap and the size ratio - so an exception it throws
+/// fails the node and nothing else. (Ksyrt's own xor, rol and ror are the ones decoded lazily, a block at a time.)
 /// </summary>
 public interface IKsByteTransform
 {
@@ -53,7 +56,7 @@ public sealed class KsProcessorRegistry
     private readonly Dictionary<string, Func<IReadOnlyList<KsValue>, IKsDecoder>> decoders = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Registers a processor that changes one byte at a time. <paramref name="make"/> is called each
+    /// Registers a processor that changes one byte at a time, decoded into a buffer like a decoder (see <see cref="IKsByteTransform"/>). <paramref name="make"/> is called each
     /// time an attribute using it is read, with the arguments the spec gives (evaluated for that attribute
     /// or element). Registering a name twice replaces the earlier one.
     /// </summary>
