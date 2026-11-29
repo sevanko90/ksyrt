@@ -30,6 +30,11 @@
     <None Include="Conformance\spec\ks\*.kst" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Conformance\passing.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Conformance\formats_err_passing.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The format gallery: specs, sample files and the reference compiler's dumps of them (see Gallery/README.md). -->
+    <None Include="Gallery\formats\**\*.ksy" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Gallery\samples\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Gallery\reference\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Gallery\differences.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

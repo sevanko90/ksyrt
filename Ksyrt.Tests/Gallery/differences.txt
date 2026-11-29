@@ -1,0 +1,1 @@
+# Differences between Ksyrt and the reference compiler's dumps, with reasons (see Gallery/README.md).

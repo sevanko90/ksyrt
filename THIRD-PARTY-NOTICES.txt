@@ -54,3 +54,18 @@ eight groups. It is used only by Ksyrt's tests and is not part of the package.
 
 The gallery's spec is dedicated to the public domain under CC0 1.0 Universal
 (https://creativecommons.org/publicdomain/zero/1.0/), as its "license: CC0-1.0" says.
+
+================================================================================
+Kaitai Struct format gallery: Ksyrt.Tests/Gallery/formats
+https://github.com/kaitai-io/kaitai_struct_formats
+================================================================================
+
+Ksyrt.Tests/Gallery/formats holds twenty-one specs copied unchanged from the format gallery at
+commit 8d8353c5059e6cff0d9500313d6650000aab92c2: the formats the gallery agreement and robustness
+tests read (zip, gzip, png, gif, bmp, ico, wav, avi, ogg, elf, microsoft_pe, mach_o, sqlite3,
+quicktime_mov) and the specs they import. They are used only by Ksyrt's tests and are not part of the
+package. Each states its licence in its own "meta/license", and only permissive ones were taken: CC0-1.0
+(public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/) for all but two,
+executable/mach_o.ksy under the MIT licence, and media/wav.ksy under BSD-3-Clause-Attribution. The
+list, file by file, is in Ksyrt.Tests/Gallery/README.md. The gallery has no copyright notice for the
+MIT and BSD files beyond that key.

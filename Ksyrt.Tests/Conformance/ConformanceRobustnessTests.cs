@@ -23,7 +23,7 @@ public class ConformanceRobustnessTests
         var kst = KstCase.Read(id);
         var spec = ConformanceSpecs.Formats.Load(id + ".ksy");
         var original = KstCase.ReadInput(kst.Data);
-        var random = new Random(id.GetHashCode(StringComparison.Ordinal));
+        var random = new Random(NodeWalk.Seed(id));
 
         foreach (var input in Variants(original, random))
         {
