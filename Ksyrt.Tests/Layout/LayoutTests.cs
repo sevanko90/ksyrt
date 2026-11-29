@@ -37,6 +37,23 @@ public class LayoutTests
         Assert.Empty(hosts);
     }
 
+    [Fact]
+    public void NothingOutsideStorageReferencesIt()
+    {
+        // Ksyrt.Storage is for hosts that want ready-made file handling; the core reads only through
+        // IBinaryInput and spills only through ISpillStore, so nothing else may lean on it.
+        var source = Path.Combine(Path.GetDirectoryName(SourcePath())!, "..", "..", "Ksyrt");
+        var leaning = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}Storage{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                        && !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(path => File.ReadAllText(path).Contains("Ksyrt.Storage", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Empty(leaning);
+    }
+
+    private static string SourcePath([System.Runtime.CompilerServices.CallerFilePath] string here = "") => here;
+
     private static bool IsCompilerGenerated(Type type)
         => type.Name.StartsWith('<') || type.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute));
 }

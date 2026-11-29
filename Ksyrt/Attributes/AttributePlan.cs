@@ -46,6 +46,9 @@ internal sealed class AttributePlan
     /// <summary>The <c>io</c> expression of a positioned instance; null when it reads the object's own stream.</summary>
     public KsExpression? Stream { get; init; }
 
+    /// <summary>The <c>process</c> the attribute's bytes are decoded by before they are read; null when there is none.</summary>
+    public Processing.ProcessPlan? Process { get; init; }
+
     /// <summary>The enum an integer element is wrapped in; null when there is none.</summary>
     public EnumDefinition? Enum { get; init; }
 
@@ -90,6 +93,14 @@ internal sealed class AttributePlan
         if (this.Element?.Shape is { } single)
         {
             foreach (var argument in single.Arguments)
+            {
+                yield return argument;
+            }
+        }
+
+        if (this.Process is { } process)
+        {
+            foreach (var argument in process.Arguments)
             {
                 yield return argument;
             }

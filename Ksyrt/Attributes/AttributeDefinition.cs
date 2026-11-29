@@ -30,6 +30,7 @@ internal sealed class AttributeDefinition
         this.Source = source;
         this.Index = index;
         this.Name = source.Id ?? $"_unnamed{index}";
+        this.IsValueInstance = source.Map.Find("value") is not null;
     }
 
     /// <summary>The type the attribute belongs to.</summary>
@@ -48,7 +49,7 @@ internal sealed class AttributeDefinition
     public bool IsInstance => this.Source.Role == SpecAttributeRole.Instance;
 
     /// <summary>Whether it is a value instance: computed from an expression, read from nothing.</summary>
-    public bool IsValueInstance => this.Source.Map.Find("value") is not null;
+    public bool IsValueInstance { get; }
 
     /// <summary>Whether it has a place in the input: a <c>seq</c> attribute or a positioned instance.</summary>
     public bool HasPlace => !this.IsValueInstance;

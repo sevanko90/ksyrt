@@ -17,7 +17,7 @@ public class SpecCorpusTests
     [MemberData(nameof(ConformanceSpecs.FormatNames), MemberType = typeof(ConformanceSpecs))]
     public void EverySpec_LoadsClean(string name)
     {
-        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(name));
+        var spec = ConformanceSpecs.Formats.Load(name);
 
         Assert.True(spec.Diagnostics.Count == 0, string.Join(Environment.NewLine, spec.Diagnostics));
         Assert.False(string.IsNullOrEmpty(spec.Root.Name));
@@ -27,12 +27,13 @@ public class SpecCorpusTests
     [MemberData(nameof(ConformanceSpecs.FormatNames), MemberType = typeof(ConformanceSpecs))]
     public void EverySpec_RoundTripsThroughTheWriter(string name)
     {
-        var loaded = KsySpec.Load(ConformanceSpecs.Formats.Read(name));
+        var loaded = ConformanceSpecs.Formats.Load(name);
 
         var yaml = loaded.ToYaml();
         var reloaded = KsySpec.Load(yaml);
 
-        Assert.Empty(reloaded.Diagnostics);
+        // Reloaded from text with no resolver, an import is not found: that is the resolver's, not the writer's.
+        Assert.All(reloaded.Diagnostics, diagnostic => Assert.Equal(SpecProblem.ImportNotFound, diagnostic.Problem));
         Assert.True(loaded.SameContent(reloaded), yaml);
         Assert.Equal(yaml, reloaded.ToYaml());
     }

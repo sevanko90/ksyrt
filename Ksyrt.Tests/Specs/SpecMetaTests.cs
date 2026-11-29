@@ -33,7 +33,9 @@ public class SpecMetaTests
               -host: anything
             """);
 
-        Assert.Empty(spec.Diagnostics);
+        // Only the two imports, which nothing was given to find: the keys themselves are all read clean.
+        Assert.All(spec.Diagnostics, diagnostic => Assert.Equal(SpecProblem.ImportNotFound, diagnostic.Problem));
+        Assert.Equal(2, spec.Diagnostics.Count);
         var meta = spec.Meta!;
         Assert.Equal("full_meta", meta.Id);
         Assert.Equal("Full meta", meta.Title);

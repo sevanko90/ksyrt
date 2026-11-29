@@ -4,6 +4,7 @@ using System.Linq;
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
 using Ksyrt.Input;
+using Ksyrt.Processing;
 using Ksyrt.Streams;
 using Ksyrt.Types;
 
@@ -191,7 +192,7 @@ internal static class ElementReader
                 value = KsValue.FromObject(child);
                 return ValueState.Done;
             default:
-                return ReadBytesOrString(element, shape, io, placement, out value, out error);
+                return ReadBytesOrString(owner, plan, element, shape, io, placement, context, children, index, out value, out error);
         }
     }
 
@@ -417,7 +418,9 @@ internal static class ElementReader
             arguments[i] = evaluation.Result;
         }
 
-        KsObject? parent = owner;
+        // _parent and _root are passed between the types of one spec, never into another spec's.
+        var crossesSpecs = !ReferenceEquals(user.Compiled, owner.Definition.Compiled);
+        KsObject? parent = crossesSpecs ? null : owner;
         if (element.HasNoParent)
         {
             parent = null;
@@ -434,10 +437,30 @@ internal static class ElementReader
             parent = evaluation.Result.Kind == KsValueKind.Object ? evaluation.Result.AsObject() as KsObject : null;
         }
 
-        var elementIndex = children.Attribute.GetPlan().Repeat == RepeatKind.None ? -1 : index;
+        var attributePlan = children.Attribute.GetPlan();
+        var elementIndex = attributePlan.Repeat == RepeatKind.None ? -1 : index;
         var scratch = children is TransientChildren or ScratchMemo;
         var childIo = io;
-        if (element.SizeMode != SizeMode.None || element.Terminator >= 0)
+        var startBits = placement.StartBits;
+        if (attributePlan.Process is not null)
+        {
+            // The object reads what the processor made of the raw bytes, from their first byte.
+            var state = ProcessedStreams.Resolve(owner, attributePlan, element, shape, io, placement, context, children, index, out var decoded, out var processError);
+            if (state != ValueState.Done)
+            {
+                stopped = state switch
+                {
+                    ValueState.Incomplete => Placement.NotArrived,
+                    ValueState.Pending => Placement.Deferred,
+                    _ => Placement.Failed(placement.StartBits, processError ?? KsError.Spec("The bytes could not be decoded.")),
+                };
+                return null;
+            }
+
+            childIo = new KsStream(decoded!);
+            startBits = 0;
+        }
+        else if (element.SizeMode != SizeMode.None || element.Terminator >= 0)
         {
             var length = ValueLengthOf(element, shape, io.Input, placement);
             childIo = io.Window(new ByteRange(placement.StartBits >> 3, length));
@@ -449,12 +472,12 @@ internal static class ElementReader
             var recycled = children is TransientChildren transient ? transient.Element : ((ScratchMemo)children).Spare;
             if (recycled is not null && ReferenceEquals(recycled.Definition, user))
             {
-                recycled.ResetTo(parent, childIo, placement.StartBits, arguments, elementIndex);
+                recycled.ResetTo(parent, childIo, startBits, arguments, elementIndex);
                 return children.AddChild(index, recycled);
             }
         }
 
-        var made = new KsObject(user, owner.Tree, parent, childIo, placement.StartBits, arguments, owner, children.Attribute, elementIndex, scratch);
+        var made = new KsObject(user, owner.Tree, parent, childIo, startBits, arguments, owner, children.Attribute, elementIndex, scratch, crossesSpecs ? null : owner.Root, isRoot: crossesSpecs && user.LexicalParent is null);
         return children.AddChild(index, made);
     }
 
@@ -573,13 +596,30 @@ internal static class ElementReader
         }
     }
 
-    private static ValueState ReadBytesOrString(ElementPlan element, Shape shape, KsStream io, in Placement placement, out KsValue value, out KsError? error)
+    private static ValueState ReadBytesOrString(KsObject owner, AttributePlan plan, ElementPlan element, Shape shape, KsStream io, in Placement placement, EvaluationContext? context, IChildCache children, long index, out KsValue value, out KsError? error)
     {
         value = default;
         error = null;
         var input = io.Input;
         var offset = placement.StartByte;
-        var length = ValueLengthOf(element, shape, input, placement);
+        long length;
+        if (plan.Process is not null)
+        {
+            // What is read is what the processor made of the raw bytes, which are the decoded input's own.
+            var state = ProcessedStreams.Resolve(owner, plan, element, shape, io, placement, context!, children, index, out var decoded, out error);
+            if (state != ValueState.Done)
+            {
+                return state;
+            }
+
+            input = decoded!;
+            offset = 0;
+            length = input.AvailableLength;
+        }
+        else
+        {
+            length = ValueLengthOf(element, shape, input, placement);
+        }
 
         var range = new ByteRange(offset, length);
         if (shape.Kind is ShapeKind.Bytes)

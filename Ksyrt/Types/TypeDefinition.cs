@@ -45,6 +45,7 @@ internal sealed class TypeDefinition : IExpressionUserType
         this.Compiled = compiled;
         this.Source = source;
         this.LexicalParent = lexicalParent;
+        this.BitsAreLittleEndian = source.Meta?.BitEndian is { } order ? order == SpecByteOrder.Little : lexicalParent?.BitsAreLittleEndian ?? false;
 
         this.seq = new AttributeDefinition[source.Seq.Count];
         for (var i = 0; i < this.seq.Length; i++)
@@ -141,21 +142,7 @@ internal sealed class TypeDefinition : IExpressionUserType
     }
 
     /// <summary>Whether bit-sized integers without <c>le</c> or <c>be</c> read least significant bit first: the nearest <c>meta/bit-endian</c>, big by default.</summary>
-    public bool BitsAreLittleEndian
-    {
-        get
-        {
-            for (var type = this; type is not null; type = type.LexicalParent)
-            {
-                if (type.Source.Meta?.BitEndian is { } order)
-                {
-                    return order == SpecByteOrder.Little;
-                }
-            }
-
-            return false;
-        }
-    }
+    public bool BitsAreLittleEndian { get; }
 
     /// <summary>How numbers without <c>le</c> or <c>be</c> are read in this type: the nearest <c>meta/endian</c>.</summary>
     public EndianPlan Endianness
@@ -236,35 +223,33 @@ internal sealed class TypeDefinition : IExpressionUserType
     /// <summary>
     /// The type <paramref name="path"/> names as Kaitai searches for it from here: the first
     /// name among this type's own nested types, then this type's own name, then the same
-    /// in each type this one is written inside; later names through the nested types of what
+    /// in each type this one is written inside, then the top-level type of an imported spec
+    /// (or an opaque type's) of that name; later names through the nested types of what
     /// was found. Null when there is none.
     /// </summary>
     public TypeDefinition? LookUpType(IReadOnlyList<string> path)
     {
-        for (var scope = this; scope is not null; scope = scope.LexicalParent)
+        TypeDefinition? found = null;
+        for (var scope = this; scope is not null && found is null; scope = scope.LexicalParent)
         {
-            var found = scope.FindNested(path[0]);
+            found = scope.FindNested(path[0]);
             if (found is null && string.Equals(scope.Name, path[0], StringComparison.Ordinal))
             {
                 found = scope;
             }
-
-            if (found is null)
-            {
-                continue;
-            }
-
-            // Kaitai searches for each later name the way it did for the first - from the type found,
-            // outwards - so a path may name a type that is a sibling of one it passes through.
-            for (var i = 1; i < path.Count && found is not null; i++)
-            {
-                found = found.LookUpType([path[i]]);
-            }
-
-            return found;
         }
 
-        return null;
+        // A name this spec defines wins over one it imports, which wins over an opaque one.
+        found ??= this.Compiled.FindExternalType(path[0]);
+
+        // Kaitai searches for each later name the way it did for the first - from the type found,
+        // outwards - so a path may name a type that is a sibling of one it passes through.
+        for (var i = 1; i < path.Count && found is not null; i++)
+        {
+            found = found.LookUpType([path[i]]);
+        }
+
+        return found;
     }
 
     /// <summary>The enum <paramref name="path"/> names, searched for from here as Kaitai does; null when there is none.</summary>

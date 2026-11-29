@@ -76,8 +76,9 @@ public class SpecBuilderTests
         var built = Point().Build();
         var loaded = KsySpec.Load(PointYaml);
 
-        Assert.Empty(built.Diagnostics);
-        Assert.Empty(loaded.Diagnostics);
+        // The spec imports something and nothing was given to find it with; that is all either says.
+        Assert.All(built.Diagnostics, diagnostic => Assert.Equal(SpecProblem.ImportNotFound, diagnostic.Problem));
+        Assert.All(loaded.Diagnostics, diagnostic => Assert.Equal(SpecProblem.ImportNotFound, diagnostic.Problem));
         Assert.True(built.SameContent(loaded), built.ToYaml());
     }
 

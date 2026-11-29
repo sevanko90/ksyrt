@@ -33,6 +33,7 @@ public class SpecErrorCorpusTests
         { "meta_bad_endian_cases.ksy", SpecProblem.MalformedValue, 9, 10 },
         { "meta_bad_endian.ksy", SpecProblem.MalformedValue, 6, 11 },
         { "meta_bad_id.ksy", SpecProblem.InvalidName, 5, 7 },
+        { "meta_high_ks_version.ksy", SpecProblem.UnsupportedLanguage, 6, 15 },
         { "meta_bad_id2.ksy", SpecProblem.InvalidName, 5, 7 },
         { "meta_bad_id3.ksy", SpecProblem.InvalidName, 5, 7 },
         { "meta_bad_key.ksy", SpecProblem.UnknownKey, 6, 3 },
@@ -57,7 +58,7 @@ public class SpecErrorCorpusTests
     [MemberData(nameof(Structural))]
     public void AStructuralError_IsTheExpectedDiagnostic(string name, SpecProblem problem, int line, int column)
     {
-        var spec = KsySpec.Load(ConformanceSpecs.Errors.Read(name));
+        var spec = ConformanceSpecs.Errors.Load(name);
 
         var diagnostic = Assert.Single(spec.Diagnostics);
         Assert.Equal((problem, new SpecPosition(line, column)), (diagnostic.Problem, diagnostic.Position));
@@ -72,9 +73,11 @@ public class SpecErrorCorpusTests
             return;
         }
 
-        var spec = KsySpec.Load(ConformanceSpecs.Errors.Read(name));
+        var spec = ConformanceSpecs.Errors.Load(name);
 
-        Assert.True(spec.Diagnostics.Count == 0, string.Join(Environment.NewLine, spec.Diagnostics));
+        // An import nobody can find is reported now, and is the resolver's to explain (ImportTests).
+        var other = spec.Diagnostics.Where(diagnostic => diagnostic.Problem != SpecProblem.ImportNotFound).ToList();
+        Assert.True(other.Count == 0, string.Join(Environment.NewLine, other));
     }
 
     private static bool IsStructural(string name)

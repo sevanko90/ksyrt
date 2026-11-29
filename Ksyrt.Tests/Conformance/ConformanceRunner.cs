@@ -33,14 +33,14 @@ public static class ConformanceRunner
         try
         {
             var kst = KstCase.Read(id);
-            var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(id + ".ksy"));
+            var spec = ConformanceSpecs.Formats.Load(id + ".ksy");
             if (spec.Diagnostics.Count > 0)
             {
                 return new CaseResult(id, false, "error", "The spec has diagnostics: " + spec.Diagnostics[0]);
             }
 
             var input = new MemoryInput(KstCase.ReadInput(kst.Data));
-            using var tree = spec.Open(input);
+            using var tree = spec.Open(input, new ReadOptions { Processors = SuiteProcessors.Registry });
             var result = kst.Exception is { } expected ? ExpectError(tree, id, expected) : CheckAsserts(tree, id, kst);
             return result.Passed ? result : Classify(tree, kst, result);
         }

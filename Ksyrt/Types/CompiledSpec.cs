@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -35,10 +36,31 @@ internal sealed class CompiledSpec
     /// <summary>The top-level type.</summary>
     public TypeDefinition Root { get; }
 
-    /// <summary>Whether the spec imports others, which are not supported yet: a type not found may be one of them.</summary>
+    /// <summary>Whether the spec names imports in its <c>meta</c>.</summary>
     public bool HasImports { get; }
 
-    /// <summary>A SHA-256 of the spec as <c>ToYaml</c> writes it, in hex; worked out once.</summary>
+    /// <summary>
+    /// The top-level type of the imported spec whose <c>meta/id</c> is <paramref name="name"/>, or, when
+    /// the spec has <c>ks-opaque-types</c>, the one the host supplied for that name; null when there is none.
+    /// What Kaitai's compiler finds in its table of every spec loaded, so an import's own imports are visible too.
+    /// </summary>
+    /// <param name="name">The first name of a type reference.</param>
+    public TypeDefinition? FindExternalType(string name)
+    {
+        foreach (var imported in this.Source.Imports)
+        {
+            if (string.Equals(imported.Root.Name, name, StringComparison.Ordinal))
+            {
+                return For(imported).Root;
+            }
+        }
+
+        return this.Source.Meta?.KsOpaqueTypes == true && this.Source.OpaqueTypes is { } opaque && opaque.TryGetValue(name, out var supplied)
+            ? For(supplied).Root
+            : null;
+    }
+
+    /// <summary>A SHA-256 of the spec as <c>ToYaml</c> writes it, then each import's identity and YAML in identity order, in hex; worked out once. A snapshot made before an import changed is not adopted.</summary>
     public string Fingerprint
     {
         get
@@ -46,12 +68,23 @@ internal sealed class CompiledSpec
             var known = Volatile.Read(ref this.fingerprint);
             if (known is null)
             {
-                known = System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(this.Source.ToYaml())));
+                known = System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(this.FingerprintText())));
                 Volatile.Write(ref this.fingerprint, known);
             }
 
             return known;
         }
+    }
+
+    private string FingerprintText()
+    {
+        var text = new System.Text.StringBuilder(this.Source.ToYaml());
+        foreach (var imported in this.Source.Imports)
+        {
+            text.Append('\n').Append(imported.Identity).Append('\n').Append(imported.ToYaml());
+        }
+
+        return text.ToString();
     }
 
     /// <summary>The compiled form of <paramref name="spec"/>, made on first use and kept with it.</summary>

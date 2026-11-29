@@ -19,6 +19,12 @@ internal interface IChildCache
 
     /// <summary>Keeps <paramref name="child"/> for element <paramref name="index"/> unless another thread kept one first; returns the one kept.</summary>
     KsObject AddChild(long index, KsObject child);
+
+    /// <summary>What decoding the processed attribute's element <paramref name="index"/> came to, or null when it has not been decoded (or this cache keeps no such thing for it).</summary>
+    Processing.ProcessedStream? FindProcessed(long index);
+
+    /// <summary>Keeps the decoding of element <paramref name="index"/> unless another thread kept one first; returns the one kept.</summary>
+    Processing.ProcessedStream KeepProcessed(long index, Processing.ProcessedStream made);
 }
 
 /// <summary>
@@ -30,6 +36,8 @@ internal interface IChildCache
 /// <param name="attribute">The attribute whose elements the objects are.</param>
 internal sealed class TransientChildren(Attributes.AttributeDefinition attribute) : IChildCache
 {
+    private Processing.LastProcessed lastProcessed;
+
     /// <summary>The object the walk recycles for each element: made for the first, moved to the start of each after.</summary>
     public KsObject? Element { get; private set; }
 
@@ -45,6 +53,12 @@ internal sealed class TransientChildren(Attributes.AttributeDefinition attribute
         this.Element = child;
         return child;
     }
+
+    /// <inheritdoc/>
+    public Processing.ProcessedStream? FindProcessed(long index) => this.lastProcessed.Find(index);
+
+    /// <inheritdoc/>
+    public Processing.ProcessedStream KeepProcessed(long index, Processing.ProcessedStream made) => this.lastProcessed.Keep(index, made);
 }
 
 /// <summary>
@@ -70,6 +84,8 @@ internal sealed class InstanceSite(KsStream stream, long startBits)
 /// <param name="attribute">The attribute whose elements the objects are.</param>
 internal sealed class FreshChildren(Attributes.AttributeDefinition attribute) : IChildCache
 {
+    private Processing.LastProcessed lastProcessed;
+
     /// <summary>The object made last.</summary>
     public KsObject? Last { get; private set; }
 
@@ -85,6 +101,12 @@ internal sealed class FreshChildren(Attributes.AttributeDefinition attribute) : 
         this.Last = child;
         return child;
     }
+
+    /// <inheritdoc/>
+    public Processing.ProcessedStream? FindProcessed(long index) => this.lastProcessed.Find(index);
+
+    /// <inheritdoc/>
+    public Processing.ProcessedStream KeepProcessed(long index, Processing.ProcessedStream made) => this.lastProcessed.Keep(index, made);
 }
 
 /// <summary>A placement kept in a memo: boxed once, when it is published.</summary>
@@ -107,6 +129,7 @@ internal class MemberMemo(Attributes.AttributeDefinition attribute) : IChildCach
     private ValueMemo? value;
 
     private InstanceSite? site;
+    private Processing.ProcessedStream? processed;
 
     /// <summary>Where a positioned instance reads: its stream and start, published whole once both are worked out; null before then.</summary>
     public InstanceSite? Site => Volatile.Read(ref this.site);
@@ -150,6 +173,12 @@ internal class MemberMemo(Attributes.AttributeDefinition attribute) : IChildCach
     /// <inheritdoc/>
     public KsObject AddChild(long index, KsObject made) => Interlocked.CompareExchange(ref this.child, made, null) as KsObject ?? made;
 
+    /// <inheritdoc/>
+    public Processing.ProcessedStream? FindProcessed(long index) => Volatile.Read(ref this.processed);
+
+    /// <inheritdoc/>
+    public Processing.ProcessedStream KeepProcessed(long index, Processing.ProcessedStream made) => Interlocked.CompareExchange(ref this.processed, made, null) ?? made;
+
     /// <summary>Forgets what a walk's scratch memo knew; see <see cref="ScratchMemo"/>.</summary>
     protected void ForgetAll(out KsObject? forgottenObject)
     {
@@ -158,6 +187,7 @@ internal class MemberMemo(Attributes.AttributeDefinition attribute) : IChildCach
         forgottenObject = this.child as KsObject;
         this.child = null;
         this.value = null;
+        this.processed = null;
     }
 }
 
@@ -202,7 +232,6 @@ internal sealed class ScratchMemo(Attributes.AttributeDefinition attribute) : Me
     public void Reset()
     {
         this.hasScratchPlacement = false;
-        this.scratchPlacement = default;
         this.ForgetAll(out var forgotten);
         if (forgotten is not null)
         {

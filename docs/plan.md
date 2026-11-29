@@ -8,7 +8,7 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: steps 1 to 5 done - the input contract and `Streams` (the stream value type, every
+Status: steps 1 to 6 done - the input contract and `Streams` (the stream value type, every
 primitive, byte ranges, encodings), tested against the C# runtime as an oracle; `Specs` (a `.ksy`
 loaded into positioned keys and its structure, diagnostics, specs built in code, the YAML
 writer), with Kaitai's test-suite specs vendored and every one loading clean; and `Expressions`
@@ -22,8 +22,11 @@ conformance runner passing 278 of the suite's 320 cases - the rest wait on `proc
 imports (16), opaque types (2), and one debug-mode case; and the large-file guarantees (a walk
 allocating about 8 bytes an element, checkpoints with recent blocks, each repeat's class from the
 spec, budgets whose pending results are never memoised, `Settle`, a resumable `StructureWalk`,
-`Locate`, index snapshots, and constant look-back carried by the checkpoints). Next: step 6,
-processing, hooks and imports.
+`Locate`, index snapshots, and constant look-back carried by the checkpoints); and processing,
+imports and opaque types (`process:` through decoding views and buffered decodes with a cap, a
+ratio guard and spills, custom processors, imports through a host resolver, opaque types as specs
+supplied by name, `Ksyrt.Storage`), with 319 of the 320 cases passing - the one left is a
+`ks-debug` case. Next: step 7, complete.
 
 ## Why interpret Kaitai
 
@@ -350,8 +353,10 @@ back to the raw attribute's range.
 
 **Transforms of one byte at a time need no buffer.** `xor` and `rol`/`ror` decode byte *i* from
 input byte *i* and its position alone, so they are a **decoding view**: an `IBinaryInput` over
-the raw attribute's window that transforms bytes as they are read. Zero copies, any size, as lazy
-as everything else.
+the raw attribute's window that transforms bytes as they are read. A span has to point at decoded
+bytes, so the view decodes a block at a time into a few recent blocks, each a fresh immutable
+array; memory is bounded per view, any size of attribute is readable, and it is as lazy as
+everything else.
 
 **zlib and custom processors are decoded into a buffer**, because a deflate stream cannot be
 entered in the middle:
@@ -360,7 +365,7 @@ entered in the middle:
   are decoded and sealed. Readers never see a half-decoded buffer, which is what makes moving it
   from memory to a store (below) safe. Reading while decoding is still running is a later
   refinement; the growth contract already allows it, but the move would need care.
-- **In memory up to a cap**, in pooled chunks rather than one array, so it can pass 2 GB without
+- **In memory up to a cap**, in chunks rather than one array, so it can pass 2 GB without
   needing one. The decoded size is not known until decoding ends, so the choice between memory
   and a store is made on the way, not up front.
 - **Past the cap, into the host's store**, when one was passed: Ksyrt opens a spill buffer,
@@ -371,9 +376,13 @@ entered in the middle:
   `TempFileSpillStore` (or its own store).
 - **A guard against decompression bombs**: decoding also stops, failing the node, once the decoded
   size passes a multiple of the encoded size.
-- **Decoded buffers are a cache, not a memo.** Every result is a pure function of the bytes, so a
-  decoded buffer can be dropped under a size bound and decoded again when it is next needed;
-  memory stays bounded however many processed nodes a user opens.
+- **Decoded buffers are memos, kept with their attribute.** Dropping one and decoding again would
+  make a new object for the same path, which a node a host keeps as a row key would no longer
+  equal; and a tree-wide memory bound would make whether a node fails depend on what was decoded
+  before it, which breaks "order never changes an answer". So the cap is per attribute and
+  deterministic, and memory grows with the processed nodes opened - each at most the cap, the
+  rest spilled or failed. Once sealed, a buffer's chunks never return to the pool: a byte value
+  may still be reading them.
 - **Later, only if a format needs it:** a seekable index over a deflate stream (zlib's `zran`
   technique - the decompressor's 32 KB window saved every few MB), which would let a host jump
   into the middle of a multi-GB compressed stream without storing what it decodes to.
@@ -469,7 +478,8 @@ them:
 | a `TempFileSpillStore` | host | host - it is a store passed in, so the row above applies; dispose it after the trees that used it |
 | a `MappedInputSource` | host | host - it is the input, so the first row applies |
 | the tree, from `spec.Open(input, options)` | host | host - the tree is `IDisposable` |
-| each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when its decoded node is evicted, or the tree is disposed |
+| each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when the tree is disposed, or when decoding into it fails or is stopped |
+| a decoded buffer's chunks | Ksyrt, rented from the array pool | nobody, once sealed - the memo owns them for life and they never return to the pool, since a byte value may still read them |
 | `tree.Walk` (`StructureWalk`) | Ksyrt, with the tree | nobody - it holds nothing of its own; the host stops driving it before disposing the tree |
 | an index snapshot | Ksyrt, from `tree.DetachIndex()` | nobody - immutable data the host keeps as long as it likes |
 
@@ -685,7 +695,41 @@ Each step ends with its tests passing and the package usable for what it covers.
    **Ready for 2.0**, small and cheap: `meta/ks-version` read, `spec.Language` and
    `LanguageSource` (always V1 until step 8), and a spec in 2.0's enum syntax (or declaring
    `ks-version: 2` or above) loads with one clear diagnostic - "Kaitai Struct 2.0 specs are not
-   supported yet" - rather than unknown-key errors.
+   supported yet" - rather than unknown-key errors. Designed in "Step 6 in detail" below.
+   **Done**, with what it found:
+   - **The walk profile**: about 680 ns a ZIP-directory-shaped entry of 20 attributes, about 34 ns
+     an attribute in placing (copies of the 40-byte `Placement`, which holds a reference and so
+     pays a write barrier, the budget's thread-static, a try/finally) and a quarter of the time in
+     `size: name_length`-style expressions reading a primitive through the general path. Three
+     clean savings were taken (about 5%); a fast path for a bare-name `size` and a restructured
+     `Placement` were not, as neither leaves the code cleaner.
+   - **Only Ksyrt's own transforms are views.** A host's code may throw, and an input has no way
+     to say so - a view failing part-way served bytes before the failure and none after, and a
+     byte value over it threw out of the tree API. So a host `IKsByteTransform` is decoded into a
+     buffer like a decoder (pending under a budget, capped, its exceptions an error on its node);
+     what it buys a host is the simpler interface. A view charges no bytes for the block it
+     decodes: a 64 KB block is bounded work, and the reads through it are charged as any read.
+   - `rol`/`ror` amounts are taken modulo 8 (the C# runtime refuses above 7). `process:` arguments
+     see `_io.pos` just past the raw bytes, as the `dynarg` cases require. `KsErrorKind.Decoding`
+     covers corrupt, capped, bombed and host-thrown decodes. `ISpillStore.Open` returns null to
+     decline. A processed attribute's own `Status` reads its value, so a zlib node is pending
+     under a budget: a host drawing rows budgets its status queries.
+   - `KsNode.DecodedFrom` is the node itself for any processed attribute - its own `Range` is its
+     raw bytes, its contents count in the decoded bytes - and otherwise the processed attribute
+     whose decoded stream the node's stream is, which also covers `io: _parent.x._io` instances.
+   - **Imports**: without a resolver a spec with imports is one `ImportNotFound` per import, so the
+     corpus tests load through one. An import whose text is the spec being loaded is that spec,
+     which is how a circular import back to the root keeps one type identity. `_parent` and
+     `_root` follow Kaitai's generated code across specs: an object of another spec's type has no
+     `_parent`, and its `_root` is itself if it is that spec's top-level type, otherwise null. A
+     missing `_parent` is now null, not a failure. `spec.Imports` is the transitive closure in
+     identity order, searched after local names. `meta_high_ks_version` is now a structural
+     `UnsupportedLanguage` error, and the three `formats_err` import-parameter cases wait for
+     argument-type checks against imported parameters.
+   - The vendored `vlq_base128_le.ksy` is reproduced, not copied, and credited so.
+   - A tree keeps its spill buffers in an immutable list closed by `Dispose`, so a `Settle` that
+     publishes after disposal disposes its own, and a tree that never spills allocates nothing
+     for it (a queue cost about 1 KB an open).
 7. **Complete.** The `ksdump`-shaped JSON writer, the gallery agreement tests, robustness tests,
    benchmarks, the README's list of what is unsupported and where Ksyrt differs, the README's
    usage example (below), a first package release.
@@ -864,6 +908,247 @@ know. Recent blocks are not kept: they are a cache.
   comes back pending under a small budget.
 - **Lazy equals eager** and the conformance pass list still hold; random budgets in the lazy
   equals eager test (refilling until done) give the same answers.
+
+### Step 6 in detail: processing, hooks and imports
+
+Step 5 left every query bounded and every repeat classified; what is left of the language is
+what the input does not hold directly - bytes that must be decoded, types defined in other files
+or by the host - and the files a host would otherwise write itself. 42 conformance cases wait on
+it: 23 on `process:`, 16 on imports, 2 on opaque types (step 4's count). In order:
+
+**0. A walk profile first.** An element of a small user type costs about 170 ns in a walk, ten
+times a primitive one; on a 4 GB file of 40-byte records that is seventeen seconds. Before any
+feature work: a BenchmarkDotNet walk over a ZIP-central-directory-shaped spec (a user type of
+`u2`/`u4` fields and a name sized by one of them, in the test project, no gallery file needed)
+and a chunk list (`u4` type, `u4` length, `size: length` body), profiled for where the time goes.
+A change is taken only if the code ends as clean or cleaner - no extra branches, flags or
+duplication to win nanoseconds - and each one taken is reported with its numbers. A finding with
+no clean fix is written down, not forced.
+
+**1. `ReadOptions`.** What belongs to one read of one input, passed at `Open`:
+
+```csharp
+public sealed class ReadOptions
+{
+    public long DecodedMemoryCap { get; init; } = 64 << 20;     // per processed attribute
+    public int MaxDecodedRatio { get; init; } = 1000;           // decoded / encoded, at most
+    public ISpillStore SpillStore { get; init; } = NoSpillStore.Instance;
+    public KsProcessorRegistry? Processors { get; init; }       // custom processors by name
+    public KsIndexSnapshot? KeptIndex { get; init; }            // was Open's `kept` argument
+}
+
+spec.Open(input)  spec.Open(input, at)  spec.Open(input, options)  spec.Open(input, at, options)
+```
+
+The `kept` overload goes; its argument is `ReadOptions.KeptIndex`. `ReadOptions` is immutable and
+may be shared by any number of opens.
+
+**2. What `process:` means here.** Kaitai's order, checked against `process_bytes_pad_term`: the
+raw bytes are read (`size`, `size-eos` or `terminator`), trimmed by `pad-right` and the
+terminator, and only then decoded; the value or the type is read from the decoded bytes.
+
+- **Placing never decodes.** A processed attribute is placed from its raw size alone, so
+  everything after it places as before. Decoding happens when its value or its object is asked
+  for. A walk over processed elements decodes nothing unless something it must evaluate reads
+  inside one.
+- The compiled plan gains a `ProcessPlan`: the processor (`Xor`, `RotateLeft`, `RotateRight`,
+  `Zlib`, or `Custom` by its dotted name as written) and its argument expressions, checked like
+  any other. The `Unsupported` for `process:` goes.
+- **Arguments are evaluated per attribute and per element** in the attribute's context, so
+  `xor(_index)` and `my_custom_fx(_io.pos + 13 * _index, ...)` work (the `dynarg` cases).
+- The decoded bytes are an `IBinaryInput` of their own, the **processed stream**. A bytes value
+  is a range of it; a typed attribute's object reads a `KsStream` over the whole of it, so `_io`
+  inside is the decoded stream (`_io.size` its decoded length) and `io: _parent.blocks[0]._io`
+  reaches it.
+- **The processed stream is memoised where the attribute's object would be**: the member memo
+  for a single attribute, the array's sparse element memo for an element, both written once by
+  compare-and-swap. A transient element (a walk's) keeps it only as long as itself. A bytes value
+  read twice does not decode twice.
+- **Nodes under a processed attribute** report ranges in the decoded stream.
+  `KsNode.DecodedFrom` is the processed attribute whose decoded bytes the node's `Range` counts
+  in - the nearest one above it, or itself for a processed bytes node - and an invalid node
+  (`IsValid` false) when the range is of the tree's input. The host maps a decoded range back to
+  `DecodedFrom.Range`, the raw bytes.
+- **`Locate` and `StructureWalk` stop at a processed attribute**: an offset of the input cannot
+  name a byte of decoded data, and decoding is `Settle`'s to schedule. `Locate` returns the
+  processed node as the deepest; the walk does not enter it, and index snapshots record nothing
+  under it.
+
+**3. Decoding views: `xor`, `rol`, `ror`, and custom byte transforms.** Byte *i* of the output
+depends on byte *i* of the raw bytes and *i* alone, so the stream is a view over the raw range,
+the same for any size of attribute:
+
+- `DecodingView : IBinaryInput` over (raw input, raw range, an `IKsByteTransform`). A span must
+  point at decoded bytes, so the view decodes a **block of 64 KB** (or the whole range, if
+  shorter) into a fresh array when a read first needs it, and keeps at most four recent blocks,
+  as an immutable array replaced by compare-and-swap, the oldest dropped. A span handed out stays
+  valid after its block is dropped - it holds the array - and no block is ever written after it
+  is published, so nothing is pooled. `CopyTo` decodes straight into the destination and
+  allocates nothing.
+- Its length and settledness are the raw range's: settled when the raw bytes are all there, and
+  an incomplete read under it is incomplete, as anywhere else.
+- `xor` takes an integer (one byte) or a byte array (cycled), `rol(n)`/`ror(n)` a bit count
+  taken modulo 8 - ported from the C# runtime's `ProcessXor` and `ProcessRotateLeft`. A byte
+  array key of length zero fails the node.
+- Budget: decoding a block charges the bytes it reads, like any read.
+
+**4. Buffered decoding: `zlib` and custom decoders.** A deflate stream cannot be entered in the
+middle, so these decode once, start to end, into a `DecodedBuffer`:
+
+- **Under a budget the node is pending until decoded**: a budgeted query never starts a decode.
+  `Settle` on the node (or any node that needs it) decodes it, checking `stopping` between
+  writes; an unbudgeted query (`KsBudget.Unlimited`) decodes inline, which is what small formats
+  and the conformance runner use. A stopped decode keeps nothing - the buffer, and any spill
+  buffer it opened, is disposed - and is not memoised, like `Pending` and `Incomplete`.
+- **Readers never see a half-decoded buffer.** The processed stream is published only once
+  sealed.
+- **In memory up to `DecodedMemoryCap`**, in 1 MB chunks rented from `ArrayPool` while decoding;
+  once sealed, a buffer's chunks are its own for life and never go back to the pool, because a
+  byte value may still be reading them. A span is served a chunk at a time - short at a chunk's
+  end, as the input contract allows.
+- **Past the cap**, the decoder opens `SpillStore.Open(sizeHint)`, copies the chunks in, returns
+  them to the pool and appends from there on; `Seal` publishes it. `NoSpillStore.Instance`
+  declines (`Open` returns null), and the node fails: `decoded size exceeds 64 MB` (the cap as
+  set). The cap is per attribute, so whether a node fails never depends on what else was
+  decoded.
+- **Ratio guard**: past `MaxDecodedRatio` times the raw length (and at least 1 MB, so a tiny
+  stream is not refused for decoding to a page), decoding stops and the node fails.
+- **Spill buffers belong to the tree** (the Ownership table): a tree keeps every one it opened,
+  thread-safely, and disposes them in its `Dispose`. A failed or stopped decode disposes its own.
+- **`zlib`** is `System.IO.Compression.ZLibStream` over a read-only `Stream` on the raw range
+  (an internal `InputRangeStream`, reading through `CopyTo`); a corrupt stream fails the node
+  with the decompressor's message. Checked against `zlib_with_header_78` and `zlib_surrounded`.
+
+**5. Custom processors**, registered by the dotted name a spec writes:
+
+```csharp
+public sealed class KsProcessorRegistry          // built once by the host, then read-only
+{
+    public KsProcessorRegistry AddTransform(string name, Func<IReadOnlyList<KsValue>, IKsByteTransform> make);
+    public KsProcessorRegistry AddDecoder(string name, Func<IReadOnlyList<KsValue>, IKsDecoder> make);
+}
+
+public interface IKsByteTransform                 // byte i from byte i and i alone: a view
+{
+    void Decode(ReadOnlySpan<byte> encoded, long index, Span<byte> decoded);   // index: of encoded[0] in the attribute
+}
+
+public interface IKsDecoder                       // anything else: buffered, in Settle
+{
+    void Decode(Stream encoded, IKsDecodedSink decoded, CancellationToken stopping);
+}
+
+public interface IKsDecodedSink
+{
+    bool Write(ReadOnlySpan<byte> bytes);         // false: stop - the cap, the ratio, or stopping; later writes are ignored
+}
+```
+
+- The built-in processors are implementations of the same two interfaces, so the view and the
+  buffer have one path each.
+- A name not registered fails the node: `the custom processor 'my_cipher' is not registered`.
+- **Host code may throw; Ksyrt does not.** An exception from `make`, `Decode` or a transform is
+  caught and fails the node with its message - the one place the runtime catches what it did not
+  throw, because the tree API never throws.
+- The suite's two processors are written in `Ksyrt.Tests/Support`, from what the expected values
+  show: `my_custom_fx(key, flag, bytes)` adds `flag ? key : -key` to every byte (a transform),
+  and `nested.deeply.custom_fx(key)` wraps the bytes in `_` (a decoder, since it changes the
+  length).
+
+**6. Imports.** Resolved at `Load`, through a resolver the host supplies, so Ksyrt never touches
+the file system:
+
+```csharp
+public sealed class SpecOptions
+{
+    public IKsyImportResolver? ImportResolver { get; init; }
+    public IReadOnlyDictionary<string, KsySpec>? OpaqueTypes { get; init; }   // item 7
+}
+
+public interface IKsyImportResolver
+{
+    /// The spec `path` names, as written in `meta/imports`, imported by the spec `importer`
+    /// identifies (null: the spec being loaded). Null when there is none.
+    KsyImport? Resolve(string path, string? importer);
+}
+
+public sealed record KsyImport(string Identity, string Text);   // Identity: the same file, the same text, every time
+
+KsySpec.Load(text, options)    // and the Stream and TextReader overloads
+spec.Imports                   // the specs loaded, transitively, each once
+```
+
+- Loading follows imports transitively, each `Identity` once, so a circular import
+  (`imports_circular_a`/`_b`) loads both and stops. An import not found is a diagnostic at its
+  entry, `SpecProblem.ImportNotFound`; an imported spec's own diagnostics are reported too, each
+  naming the identity it came from (`SpecDiagnostic.Source`, null for the spec loaded).
+- **Name resolution as Kaitai's compiler does it**: an imported spec's top-level type is visible
+  by its `meta/id`, its nested types and enums through `::`
+  (`imported::nested`, `imported::some_enum`); a local name wins over an imported one
+  (`name_clash_import_vs_inst`). Each type keeps its own file's `meta` - endianness, encoding,
+  bit endianness - wherever it is used.
+- `CompiledSpec` compiles across specs; an imported type used by two specs loaded separately is
+  compiled once per loaded spec, which is simple and correct.
+- **The spec's fingerprint covers its imports**: SHA-256 of the spec's YAML, then each import's
+  identity and YAML in identity order, so a snapshot made before an import changed is not
+  adopted.
+- **`Ksyrt.Storage.DirectoryImportResolver`**: a relative path from the importer's folder, an
+  absolute one (`/common/vlq_base128_le`) from each search folder in turn, `.ksy` appended,
+  identity the full path. The conformance runner uses it over `formats/` with `formats/ks_path`
+  and a vendored `vlq_base128_le.ksy` from the format gallery (CC0, credited) as search folders.
+- Without a resolver, a spec with imports is one diagnostic per import, and the "imports are not
+  supported yet" wording elsewhere goes.
+
+**7. Opaque types.** With `ks-opaque-types: true`, a type name defined nowhere - not locally, not
+imported - is an opaque type. Kaitai leaves it to hand-written code; Ksyrt takes it from
+`SpecOptions.OpaqueTypes`, a spec per name whose top-level type is used, with its parameters
+(`opaque_with_param`) - which is how the suite's own cases are built, the opaque type being
+another `.ksy` compiled separately.
+
+- An opaque name with no entry fails the attribute: `the opaque type 'hello_world' is not
+  supplied`.
+- An opaque type read by host code rather than by a spec is **not supported** and listed so: it
+  would have to produce nodes of its own, and nothing yet asks for it.
+
+**8. `Ksyrt.Storage`.** The two ready-made implementations "Storage helpers" describes:
+`MappedInputSource` (length from `FileInfo`, never the view's capacity; settled from birth;
+`IDisposable`) and `TempFileSpillStore` (`DeleteOnClose`, sequential appends, mapped on `Seal`,
+`AvailableLength` 0 and unsettled before it; disposing the store disposes any buffer still
+open), plus `DirectoryImportResolver`. `NoSpillStore` is in the core, in `Processing`.
+`LayoutTests` checks that nothing outside `Ksyrt.Storage` references it.
+
+**9. Ready for 2.0.** `KsLanguage { V1, V2 }`, `spec.Language` (always `V1` until step 8) and
+`spec.LanguageSource` (`Declared` from `meta/ks-version`, `Inferred` from an enum's form,
+`Assumed` otherwise). A spec that declares `ks-version` 2 or above, or has an enum in 2.0's form
+(a map with `type` and `values`), loads with one diagnostic, `SpecProblem.UnsupportedLanguage`
+"Kaitai Struct 2.0 specs are not supported yet", in place of the unknown-key errors it would
+otherwise give.
+
+**Tests**, beside each piece's own:
+
+- **Conformance**: the `process_*`, `zlib_*`, import and opaque cases pass and are listed, with
+  the runner passing `ReadOptions` holding the suite's processors and `SpecOptions` holding the
+  resolver and the opaque specs (`hello_world`, `params_def`, `opaque_external_type_02_child`,
+  `term_strz`). Lazy equals eager holds over them, with random budgets settled to the end.
+- **Placing never decodes**: a counting input with a 1 GB xor'd attribute followed by a `u4`:
+  reading the `u4` reads four bytes; reading byte 500,000,000 of the attribute reads one block.
+  A zlib attribute followed by a `u4`: reading the `u4` decodes nothing.
+- **Budgets**: a zlib node under a budget is pending, never memoised; `Settle` decodes it; a
+  stopped `Settle` leaves it pending and opens no spill buffer that outlives it.
+- **Caps**: a stream decoding past the cap with `NoSpillStore` fails with the message and its
+  siblings read; with a recording store it spills, reads the same bytes as the in-memory decode,
+  and the buffer is disposed with the tree; a bomb (1 KB to 100 MB) fails on the ratio.
+- **Growth**: a processed attribute over bytes still arriving is incomplete, then right once
+  they arrive.
+- **Host code throwing**: a transform and a decoder that throw fail their node and nothing else.
+- **Storage**: a `TempFileSpillStore`'s files are gone once its buffers and the store are
+  disposed; a store that never receives a spill creates no file; a `MappedInputSource` over a
+  file of 4,097 bytes reports 4,097.
+- **Imports**: circular, relative, absolute, missing (the diagnostic and its position), a type
+  keeping its own file's endianness, and the fingerprint changing when an import's text does.
+- **2.0**: a 2.0-form enum and `ks-version: 2.0` each give the one diagnostic and nothing else.
+- **Benchmarks**: reading through a xor view per megabyte, and a zlib decode per megabyte; the
+  view allocates one block per 64 KB and nothing per read.
 
 ### The README's usage example
 

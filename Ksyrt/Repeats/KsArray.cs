@@ -64,6 +64,7 @@ internal sealed partial class KsArray : IExpressionArray, IChildCache
     private readonly LookBackInfo lookBack;
     private long forwardMark;
     private ConcurrentDictionary<long, KsObject>? children;
+    private ConcurrentDictionary<long, Processing.ProcessedStream>? processed;
     private CountMemo? count;
     private Walk? walk;
     private Block[] recent = [];
@@ -122,6 +123,19 @@ internal sealed partial class KsArray : IExpressionArray, IChildCache
         var kept = Volatile.Read(ref this.children) ?? Interlocked.CompareExchange(ref this.children, new ConcurrentDictionary<long, KsObject>(), null) ?? this.children!;
         return kept.GetOrAdd(index, child);
     }
+
+    /// <inheritdoc/>
+    public Processing.ProcessedStream? FindProcessed(long index) => Volatile.Read(ref this.processed) is { } kept && kept.TryGetValue(index, out var found) ? found : null;
+
+    /// <inheritdoc/>
+    public Processing.ProcessedStream KeepProcessed(long index, Processing.ProcessedStream made)
+    {
+        var kept = Volatile.Read(ref this.processed) ?? Interlocked.CompareExchange(ref this.processed, new ConcurrentDictionary<long, Processing.ProcessedStream>(), null) ?? this.processed!;
+        return kept.GetOrAdd(index, made);
+    }
+
+    /// <summary>The stream the elements are read from.</summary>
+    public KsStream Io => this.io;
 
     /// <inheritdoc/>
     public KsEvaluation Count()

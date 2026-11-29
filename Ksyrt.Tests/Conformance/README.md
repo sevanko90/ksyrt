@@ -54,3 +54,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Gallery
+
+`gallery/common/vlq_base128_le.ksy` is not part of the suite: it is the format gallery's
+variable-length quantity spec (CC0), reproduced because the suite's `imports_abs` case imports it
+from `/common/vlq_base128_le` and Kaitai 2.0's compiler no longer bundles the gallery. The runner
+gives each spec's loader a `DirectoryImportResolver` over the case's folder, `formats/ks_path` and
+`gallery/`, and the four opaque specs the suite uses (`hello_world`, `params_def`,
+`opaque_external_type_02_child`, `term_strz`).

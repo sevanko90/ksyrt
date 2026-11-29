@@ -332,6 +332,21 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
         return [.. read];
     }
 
+    /// <summary>Whether the spec has an enum in the form 1.x writes (numbers to names), 2.0's form (<c>type</c> and <c>values</c>), or neither; for where its language shows.</summary>
+    public bool SawEnum { get; private set; }
+
+    private bool reportedNewLanguage;
+
+    /// <summary>Says once that the spec is in Kaitai's 2.0 language, which is not read yet.</summary>
+    private void ReportNewLanguage(SpecPosition at, string why)
+    {
+        if (!this.reportedNewLanguage)
+        {
+            this.reportedNewLanguage = true;
+            this.Report(SpecProblem.UnsupportedLanguage, at, $"Kaitai Struct 2.0 specs are not supported yet ({why}).");
+        }
+    }
+
     private SpecEnum[] ReadEnums(SpecMap enums)
     {
         var read = new List<SpecEnum>(enums.Count);
@@ -345,6 +360,14 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
             this.CheckName(entry.Key, "An enum");
             if (this.Expect<SpecMap>(entry) is not { } map)
             {
+                continue;
+            }
+
+            this.SawEnum = true;
+            if (map.Find("values") is SpecMap && map.Find("type") is not null)
+            {
+                // 2.0's form: not read, and not mistaken for a 1.x enum whose keys are not numbers.
+                this.ReportNewLanguage(entry.Key.Position, $"the enum '{entry.Key.Text}' has 'type' and 'values'");
                 continue;
             }
 
@@ -587,6 +610,12 @@ internal sealed class SpecStructureReader(List<SpecDiagnostic> diagnostics)
         {
             this.Report(SpecProblem.MalformedValue, version.Position, $"'ks-version' is a version such as 0.11, not '{version.Text}'.");
             return null;
+        }
+
+        var major = version.Text.Split('.')[0];
+        if (int.TryParse(major, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) && number >= 2)
+        {
+            this.ReportNewLanguage(version.Position, $"'ks-version: {version.Text}'");
         }
 
         return version.Text;

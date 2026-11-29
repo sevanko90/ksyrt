@@ -8,10 +8,11 @@ namespace Ksyrt.Specs;
 /// <param name="Problem">What kind of problem it is, for a host or a test to match on.</param>
 /// <param name="Position">Where it is: the key, node or character at fault; unknown for a spec built in code.</param>
 /// <param name="Message">A sentence describing it, naming the key or name involved.</param>
-public sealed record SpecDiagnostic(SpecProblem Problem, SpecPosition Position, string Message)
+/// <param name="Source">The identity of the imported spec the problem is in (<see cref="Imports.KsyImport.Identity"/>); null for the spec that was loaded.</param>
+public sealed record SpecDiagnostic(SpecProblem Problem, SpecPosition Position, string Message, string? Source = null)
 {
-    /// <summary>The diagnostic as <c>line:column: message</c>.</summary>
-    public override string ToString() => $"{this.Position}: {this.Message}";
+    /// <summary>The diagnostic as <c>line:column: message</c>, led by the imported spec's identity when it is in one.</summary>
+    public override string ToString() => this.Source is null ? $"{this.Position}: {this.Message}" : $"{this.Source}: {this.Position}: {this.Message}";
 }
 
 /// <summary>The kinds of problem a spec can have at load.</summary>
@@ -43,4 +44,10 @@ public enum SpecProblem
 
     /// <summary>A scalar of the right kind whose text is not allowed, such as <c>endian: middle</c>.</summary>
     MalformedValue,
+
+    /// <summary>The spec is in Kaitai Struct 2.0's language (<c>ks-version</c> 2 or above, or an enum with <c>type</c> and <c>values</c>), which is not supported yet. Reported once, in place of the unknown-key errors it would otherwise give.</summary>
+    UnsupportedLanguage,
+
+    /// <summary>A <c>meta/imports</c> entry no spec could be found for: there is no resolver, or it has none by that name.</summary>
+    ImportNotFound,
 }

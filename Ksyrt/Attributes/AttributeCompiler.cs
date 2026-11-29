@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
+using Ksyrt.Processing;
 using Ksyrt.Specs;
 using Ksyrt.Streams;
 using Ksyrt.Types;
@@ -156,12 +157,6 @@ internal static class AttributeCompiler
             var attributeScope = new AttributeScope(this.owner, this.hasRepeat);
 
             var ifExpression = this.Expression("if", this.map.Find("if"), attributeScope, KsTypeKind.Boolean);
-            if (this.map.Find("process") is { } process)
-            {
-                var text = process is SpecScalar scalar ? scalar.Text : "...";
-                this.unsupported ??= KsError.Unsupported($"'process: {text}'");
-            }
-
             if (this.map.Find("pos") is null && this.map.Find("io") is null && attribute.IsInstance && !attribute.IsValueInstance)
             {
                 // Read at wherever the stream happens to be: a position that depends on what was read
@@ -171,7 +166,7 @@ internal static class AttributeCompiler
 
             if (attribute.IsValueInstance)
             {
-                foreach (var key in new[] { "size", "size-eos", "type", "pos", "io", "contents", "terminator" })
+                foreach (var key in new[] { "size", "size-eos", "type", "pos", "io", "contents", "terminator", "process" })
                 {
                     if (this.map.Find(key) is not null)
                     {
@@ -200,6 +195,7 @@ internal static class AttributeCompiler
             var position = this.Expression("pos", this.map.Find("pos"), attributeScope, KsTypeKind.Integer);
             var stream = this.Expression("io", this.map.Find("io"), attributeScope, KsTypeKind.Stream);
             var valid = this.BuildValidation(elementType);
+            var process = this.BuildProcess(attributeScope);
 
             if (element is not null)
             {
@@ -209,7 +205,7 @@ internal static class AttributeCompiler
             return new AttributePlan
             {
                 NeedsContext = ifExpression is not null || repeat != RepeatKind.None || valid is not null || position is not null
-                    || stream is not null || element is null || UsesExpressions(element),
+                    || stream is not null || process is not null || element is null || UsesExpressions(element),
                 Problem = this.problem,
                 Unsupported = this.unsupported,
                 If = ifExpression,
@@ -222,6 +218,7 @@ internal static class AttributeCompiler
                 Stream = stream,
                 Enum = enumDefinition,
                 Valid = valid,
+                Process = process,
                 ElementType = elementType,
                 MemberType = memberType,
             };
@@ -363,7 +360,7 @@ internal static class AttributeCompiler
             {
                 if (enumDefinition is null)
                 {
-                    this.Fail($"The enum '{enumKey.Text}' is not defined here (imports are not supported yet).");
+                    this.Fail($"The enum '{enumKey.Text}' is not defined here.");
                 }
                 else if (elementType.Kind != KsTypeKind.Enum)
                 {
@@ -521,10 +518,9 @@ internal static class AttributeCompiler
             var user = this.owner.LookUpType(parsed.Path);
             if (user is null)
             {
-                var imports = this.owner.Compiled.HasImports ? " (imports are not supported yet)"
-                    : this.owner.Compiled.Source.Meta?.KsOpaqueTypes == true ? " (opaque types are not supported yet)"
-                    : string.Empty;
-                this.Fail($"The type '{text}' is not defined here{imports}.");
+                this.Fail(this.owner.Compiled.Source.Meta?.KsOpaqueTypes == true && parsed.Path.Count == 1
+                    ? $"The opaque type '{parsed.Path[0]}' is not supplied."
+                    : $"The type '{text}' is not defined here.");
                 return null;
             }
 
@@ -786,6 +782,85 @@ internal static class AttributeCompiler
             }
 
             checks.Add(new ValidCheck(kind, compiled.Expression));
+        }
+
+        private ProcessPlan? BuildProcess(AttributeScope scope)
+        {
+            if (this.map.Find("process") is not { } node)
+            {
+                return null;
+            }
+
+            if (node is not SpecScalar text)
+            {
+                this.Fail("'process' is the name of a processor, with its arguments in brackets.");
+                return null;
+            }
+
+            var parsed = ExpressionParser.ParseReference(text.Text);
+            if (!parsed.Succeeded)
+            {
+                this.Fail($"'process: {text.Text}' does not parse: {EndianPlan.Describe(parsed.Diagnostics)}");
+                return null;
+            }
+
+            var arguments = new List<KsExpression>();
+            foreach (var argument in parsed.Arguments ?? [])
+            {
+                var compiled = KsExpression.Compile(ExpressionParser.Parse(text.Text.Substring(argument.Offset, argument.Length)), scope);
+                if (!compiled.Succeeded)
+                {
+                    this.Fail($"An argument of 'process: {text.Text}' does not compile: {EndianPlan.Describe(compiled.Diagnostics)}");
+                    return null;
+                }
+
+                arguments.Add(compiled.Expression!);
+            }
+
+            var name = string.Join('.', parsed.Path);
+            var kind = name switch
+            {
+                "xor" => ProcessorKind.Xor,
+                "rol" => ProcessorKind.RotateLeft,
+                "ror" => ProcessorKind.RotateRight,
+                "zlib" => ProcessorKind.Zlib,
+                _ => ProcessorKind.Custom,
+            };
+            if (!this.CheckProcessArguments(name, kind, arguments))
+            {
+                return null;
+            }
+
+            return new ProcessPlan { Kind = kind, Name = name, Arguments = [.. arguments] };
+        }
+
+        private bool CheckProcessArguments(string name, ProcessorKind kind, List<KsExpression> arguments)
+        {
+            var wanted = kind switch
+            {
+                ProcessorKind.Xor or ProcessorKind.RotateLeft or ProcessorKind.RotateRight => 1,
+                ProcessorKind.Zlib => 0,
+                _ => arguments.Count,
+            };
+            if (arguments.Count != wanted)
+            {
+                this.Fail($"'process: {name}' takes {wanted} argument(s), not {arguments.Count}.");
+                return false;
+            }
+
+            if (kind == ProcessorKind.Xor && arguments[0].ResultType.Kind is not (KsTypeKind.Integer or KsTypeKind.Bytes))
+            {
+                this.Fail($"The key of 'process: xor' is an integer or a byte array, not {arguments[0].ResultType}.");
+                return false;
+            }
+
+            if (kind is ProcessorKind.RotateLeft or ProcessorKind.RotateRight && arguments[0].ResultType.Kind != KsTypeKind.Integer)
+            {
+                this.Fail($"The amount of 'process: {name}' is an integer, not {arguments[0].ResultType}.");
+                return false;
+            }
+
+            return true;
         }
 
         private KsExpression? ReadParent(AttributeScope scope, out bool noParent)

@@ -1,5 +1,7 @@
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
+using Ksyrt.Input;
+using Ksyrt.Specs;
 using Ksyrt.Streams;
 using Ksyrt.Tests.Support;
 using Ksyrt.Tree;
@@ -283,18 +285,18 @@ public class AttributeTests
     }
 
     [Fact]
-    public void AProcessedAttribute_FailsOnItsNode_NamingTheFeature_AndTheRestStaysReadable()
+    public void AnInstanceWithNoPos_FailsOnItsNode_NamingTheFeature_AndTheRestStaysReadable()
     {
         using var tree = OpenedSpec.Over(
-            "meta: {id: t}\nseq:\n  - {id: a, type: u1}\n  - {id: packed, size: 2, process: xor(0xff)}\n  - {id: b, type: u1}\n",
+            "meta: {id: t}\nseq:\n  - {id: a, type: u1}\n  - {id: b, type: u1}\ninstances:\n  floating: {size: 2}\n",
             1, 2, 3, 4);
 
-        var packed = tree.Root["packed"];
-        Assert.Equal(KsNodeStatus.Failed, packed.Status);
-        Assert.Equal(KsErrorKind.Unsupported, packed.Error!.Kind);
-        Assert.Contains("process: xor(0xff)", packed.Error.Message, StringComparison.Ordinal);
-        Assert.Equal(ExpressionStatus.Failed, packed.ReadValue().Status);
-        Assert.Equal(4, tree.Root["b"].AsInteger());
+        var floating = tree.Root["floating"];
+        Assert.Equal(KsNodeStatus.Failed, floating.Status);
+        Assert.Equal(KsErrorKind.Unsupported, floating.Error!.Kind);
+        Assert.Contains("no 'pos'", floating.Error.Message, StringComparison.Ordinal);
+        Assert.Equal(ExpressionStatus.Failed, floating.ReadValue().Status);
+        Assert.Equal(2, tree.Root["b"].AsInteger());
         Assert.Equal(1, tree.Root["a"].AsInteger());
     }
 
@@ -311,11 +313,11 @@ public class AttributeTests
     }
 
     [Fact]
-    public void AnImport_IsNamedAsWhatIsNotSupported()
+    public void ATypeFromAnImportNobodyResolved_IsNotDefined()
     {
-        using var tree = OpenedSpec.Over("meta: {id: t, imports: [other]}\nseq:\n  - {id: a, type: imported_thing}\n", 1);
+        using var tree = KsySpec.Load("meta: {id: t, imports: [other]}\nseq:\n  - {id: a, type: imported_thing}\n").Open(new MemoryInput(new byte[] { 1 }));
 
-        Assert.Contains("imports are not supported", tree.Root["a"].Error!.Message, StringComparison.Ordinal);
+        Assert.Contains("is not defined here", tree.Root["a"].Error!.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -12,6 +12,8 @@ namespace Ksyrt.Tests.Conformance;
 /// </summary>
 public class ConformanceRobustnessTests
 {
+    private static readonly ReadOptions Options = new() { Processors = SuiteProcessors.Registry };
+
     private const int NodeLimit = 20_000;
 
     [Theory]
@@ -19,13 +21,13 @@ public class ConformanceRobustnessTests
     public void NoInput_MakesTheTreeThrow(string id)
     {
         var kst = KstCase.Read(id);
-        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(id + ".ksy"));
+        var spec = ConformanceSpecs.Formats.Load(id + ".ksy");
         var original = KstCase.ReadInput(kst.Data);
         var random = new Random(id.GetHashCode(StringComparison.Ordinal));
 
         foreach (var input in Variants(original, random))
         {
-            using var tree = spec.Open(new MemoryInput(input));
+            using var tree = spec.Open(new MemoryInput(input), Options);
             var visited = 0;
             Visit(tree.Root, ref visited, 0);
         }
