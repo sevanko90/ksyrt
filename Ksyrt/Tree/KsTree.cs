@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using Ksyrt.Budgets;
 using Ksyrt.Input;
@@ -21,10 +22,16 @@ public sealed class KsTree : IDisposable
 {
     private int disposed;
     private StructureWalk? walk;
+    private readonly KsIndexSnapshot? adopted;
 
-    internal KsTree(CompiledSpec compiled, IBinaryInput input, long start)
+    internal KsTree(CompiledSpec compiled, IBinaryInput input, long start, KsIndexSnapshot? kept = null)
     {
         this.Compiled = compiled;
+        if (kept is not null && kept.Start == start && kept.SpecFingerprint == compiled.Fingerprint)
+        {
+            this.adopted = kept;
+        }
+
         this.Input = input;
         this.Start = start;
         var io = new KsStream(input, start);
@@ -79,6 +86,58 @@ public sealed class KsTree : IDisposable
     /// <param name="budget">What the query may spend; every node of the path carries it. <c>null</c> for no limit.</param>
     public KsLocation Locate(long offset, KsBudget? budget) => Locator.Locate(this, offset, budget);
 
+    /// <summary>Whether the index snapshot this tree was opened with was taken up: it was made by the same spec and started at the same place. False when none was given or it did not match - the tree then walks for itself.</summary>
+    public bool AdoptedIndex => this.adopted is not null;
+
+    /// <summary>
+    /// What this tree's walks have found so far, as plain immutable data a host may keep as long as
+    /// it likes and hand to <see cref="KsySpecOpening.Open(Specs.KsySpec, IBinaryInput, long, KsIndexSnapshot?)"/> over the same bytes:
+    /// the checkpoints of every array on the kept spine that has been walked, and how each walk
+    /// ended. Reads nothing and does no work; call it after the walk has run (or part way: a walk
+    /// still open resumes where it was). Nothing to dispose.
+    /// </summary>
+    public KsIndexSnapshot DetachIndex()
+    {
+        var arrays = new Dictionary<string, KsIndexSnapshot.WalkRecord>(StringComparer.Ordinal);
+        if (!this.IsDisposed)
+        {
+            Gather(this.RootObject, arrays);
+        }
+
+        return new KsIndexSnapshot(this.Compiled.Fingerprint, this.Start, arrays);
+    }
+
+    internal KsIndexSnapshot.WalkRecord? AdoptedWalk(string path) => this.adopted is not null && this.adopted.Arrays.TryGetValue(path, out var record) ? record : null;
+
+    private static void Gather(KsObject owner, Dictionary<string, KsIndexSnapshot.WalkRecord> into)
+    {
+        var path = owner.KeptPath;
+        if (path is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < owner.Definition.Seq.Count; i++)
+        {
+            if (owner.MemoIfMade(i) is not { } memo)
+            {
+                continue;
+            }
+
+            if (memo.Array is { IsArithmetic: false } array)
+            {
+                if (array.DetachWalk() is { } record)
+                {
+                    into[path + "/" + owner.Definition.Seq[i].Name] = record;
+                }
+            }
+            else if (memo.FindChild(0) is { } child)
+            {
+                Gather(child, into);
+            }
+        }
+    }
+
     internal CompiledSpec Compiled { get; }
 
     internal KsObject RootObject { get; }
@@ -114,11 +173,24 @@ public static class KsySpecOpening
     /// <param name="spec">The spec to read with.</param>
     /// <param name="input">The bytes to read; not released by the tree.</param>
     /// <param name="at">Where the format starts, from the start of the input; never negative.</param>
-    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at)
+    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at) => spec.Open(input, at, null);
+
+    /// <summary>
+    /// As <see cref="Open(KsySpec, IBinaryInput, long)"/>, taking up the walks an earlier tree kept
+    /// (<see cref="KsTree.DetachIndex"/>) so this one does not walk again. A snapshot made by another
+    /// spec, or for a format that started elsewhere, is ignored - <see cref="KsTree.AdoptedIndex"/>
+    /// says which - and one for the same spec is trusted: that the bytes are the same is the host's to
+    /// know (Argonaut keys it by origin and checks the origin's version). Reads nothing.
+    /// </summary>
+    /// <param name="spec">The spec to read with.</param>
+    /// <param name="input">The bytes to read; not released by the tree.</param>
+    /// <param name="at">Where the format starts, from the start of the input; never negative.</param>
+    /// <param name="kept">A snapshot from an earlier tree over the same bytes; null for none.</param>
+    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at, KsIndexSnapshot? kept)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(input);
         ArgumentOutOfRangeException.ThrowIfNegative(at);
-        return new KsTree(CompiledSpec.For(spec), input, at);
+        return new KsTree(CompiledSpec.For(spec), input, at, kept);
     }
 }

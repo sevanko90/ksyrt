@@ -401,7 +401,46 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
     /// <summary>The array of a repeated attribute, made on first use.</summary>
     public KsArray GetArray(AttributeDefinition attribute, AttributePlan plan, MemberMemo memo, KsStream stream, long startBits)
-        => memo.Array ?? memo.PublishArray(new KsArray(this, attribute, plan, stream, startBits));
+    {
+        if (memo.Array is { } known)
+        {
+            return known;
+        }
+
+        var made = new KsArray(this, attribute, plan, stream, startBits);
+        if (!attribute.IsInstance && this.KeptPath is { } path && this.Tree.AdoptedWalk(path + "/" + attribute.Name) is { } record)
+        {
+            made.AdoptWalk(record);
+        }
+
+        return memo.PublishArray(made);
+    }
+
+    /// <summary>
+    /// The path of this object when it is on the tree's kept spine - the root, or the object of a
+    /// non-repeated <c>seq</c> attribute of one that is - which is what an index snapshot keys by;
+    /// null for anything else (an element, an instance, a scratch object).
+    /// </summary>
+    public string? KeptPath
+    {
+        get
+        {
+            if (this.IsWalkScratch || this.ElementIndex >= 0)
+            {
+                return null;
+            }
+
+            if (this.Container is null || this.Member is null)
+            {
+                return this.Parent is null && ReferenceEquals(this, this.Tree.RootObject) ? string.Empty : null;
+            }
+
+            return this.Member.IsInstance || this.Container.KeptPath is not { } above ? null : above + "/" + this.Member.Name;
+        }
+    }
+
+    /// <summary>The memo of the <c>seq</c> attribute <paramref name="index"/> if one has been made; never makes one.</summary>
+    public MemberMemo? MemoIfMade(int index) => Volatile.Read(ref this.memos[index]);
 
     /// <summary>The value of the slot <paramref name="slot"/> as an expression sees it.</summary>
     public KsEvaluation ReadSlot(int slot)

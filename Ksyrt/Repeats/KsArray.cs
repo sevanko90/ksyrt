@@ -563,6 +563,40 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         return made;
     }
 
+    /// <summary>The walk so far copied out as data, or null when it has found nothing worth keeping (no element, and not ended).</summary>
+    internal Tree.KsIndexSnapshot.WalkRecord? DetachWalk()
+    {
+        var kept = Volatile.Read(ref this.walk);
+        if (kept is null || (kept.Count == 0 && kept.End == ArrayWalkEnd.Open))
+        {
+            return null;
+        }
+
+        var checkpoints = new long[(kept.Count >> 10) + 1];
+        Array.Copy(kept.Checkpoints, checkpoints, checkpoints.Length);
+        var tail = new long[(kept.Count & (BlockSize - 1)) + 1];
+        Array.Copy(kept.Tail, tail, tail.Length);
+        return new Tree.KsIndexSnapshot.WalkRecord(checkpoints, tail, kept.Count, kept.NextStart, kept.End, kept.Error, kept.FailedInside);
+    }
+
+    /// <summary>
+    /// Takes up a walk an earlier tree kept, when it is of an array that starts where this one does;
+    /// otherwise ignores it. Only ever replaces nothing: a walk already made here is not discarded.
+    /// </summary>
+    internal void AdoptWalk(Tree.KsIndexSnapshot.WalkRecord record)
+    {
+        if (record.Checkpoints.Length == 0 || record.Checkpoints[0] != this.startBits || record.Tail.Length == 0)
+        {
+            return;
+        }
+
+        var checkpoints = new long[Math.Max(16, record.Checkpoints.Length)];
+        Array.Copy(record.Checkpoints, checkpoints, record.Checkpoints.Length);
+        var tail = new long[BlockSize + 1];
+        Array.Copy(record.Tail, tail, record.Tail.Length);
+        _ = this.Publish(new Walk(checkpoints, record.Count, record.NextStart, tail, record.End, record.Error, record.FailedInside));
+    }
+
     /// <summary>How far the walk has got, without walking: the published snapshot, or the empty walk at the array's start.</summary>
     internal Walk CurrentWalk() => Volatile.Read(ref this.walk) ?? this.FirstWalk();
 

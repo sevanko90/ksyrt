@@ -20,6 +20,7 @@ internal sealed class CompiledSpec
     private static readonly ConditionalWeakTable<KsySpec, CompiledSpec> Cache = new();
 
     private Dictionary<TypeDefinition, List<AttributeDefinition>>? usages;
+    private string? fingerprint;
 
     private CompiledSpec(KsySpec source)
     {
@@ -36,6 +37,22 @@ internal sealed class CompiledSpec
 
     /// <summary>Whether the spec imports others, which are not supported yet: a type not found may be one of them.</summary>
     public bool HasImports { get; }
+
+    /// <summary>A SHA-256 of the spec as <c>ToYaml</c> writes it, in hex; worked out once.</summary>
+    public string Fingerprint
+    {
+        get
+        {
+            var known = Volatile.Read(ref this.fingerprint);
+            if (known is null)
+            {
+                known = System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(this.Source.ToYaml())));
+                Volatile.Write(ref this.fingerprint, known);
+            }
+
+            return known;
+        }
+    }
 
     /// <summary>The compiled form of <paramref name="spec"/>, made on first use and kept with it.</summary>
     public static CompiledSpec For(KsySpec spec) => Cache.GetValue(spec, static loaded => new CompiledSpec(loaded));
