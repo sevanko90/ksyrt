@@ -239,11 +239,33 @@ internal static class AttributeCompiler
 
         private static long FixedBitsOf(ElementPlan element)
         {
-            if (element.Switch is not null || element.Shape is not { } shape)
+            if (element.Switch is { } choice)
             {
-                return -1;
+                // A switch whose every case, and a default, is one fixed size is fixed; one with no
+                // default may match nothing, which is no bytes at all. Bit-sized cases would make the
+                // start of the next element depend on the case, so they are not.
+                if (choice.Else is null || choice.Else.Kind == ShapeKind.Bits)
+                {
+                    return -1;
+                }
+
+                var size = FixedBitsOfShape(element, choice.Else);
+                foreach (var shape in choice.Shapes)
+                {
+                    if (shape.Kind == ShapeKind.Bits || FixedBitsOfShape(element, shape) != size)
+                    {
+                        return -1;
+                    }
+                }
+
+                return size;
             }
 
+            return element.Shape is { } single ? FixedBitsOfShape(element, single) : -1;
+        }
+
+        private static long FixedBitsOfShape(ElementPlan element, Shape shape)
+        {
             if (element.Contents is { } contents)
             {
                 return contents.Length * 8L;

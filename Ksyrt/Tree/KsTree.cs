@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
+using Ksyrt.Budgets;
 using Ksyrt.Input;
 using Ksyrt.Specs;
 using Ksyrt.Streams;
@@ -19,10 +21,17 @@ namespace Ksyrt.Tree;
 public sealed class KsTree : IDisposable
 {
     private int disposed;
+    private StructureWalk? walk;
+    private readonly KsIndexSnapshot? adopted;
 
-    internal KsTree(CompiledSpec compiled, IBinaryInput input, long start)
+    internal KsTree(CompiledSpec compiled, IBinaryInput input, long start, KsIndexSnapshot? kept = null)
     {
         this.Compiled = compiled;
+        if (kept is not null && kept.Start == start && kept.SpecFingerprint == compiled.Fingerprint)
+        {
+            this.adopted = kept;
+        }
+
         this.Input = input;
         this.Start = start;
         var io = new KsStream(input, start);
@@ -37,6 +46,97 @@ public sealed class KsTree : IDisposable
 
     /// <summary>The top-level object: the type named by the spec's <c>meta/id</c> read at <see cref="Start"/>.</summary>
     public KsNode Root => new(this, this, 0);
+
+    /// <summary>
+    /// Does <paramref name="node"/>'s pending work with no budget, on the calling thread, checking
+    /// <paramref name="stopping"/> at every step: its value for a scalar, its end for an object, its
+    /// count and end for an array - not its descendants. For a background thread; what it works out
+    /// is kept in the tree's memos, so a later budgeted query finds it done. It never blocks: an
+    /// input that has not arrived is <see cref="SettleStatus.Incomplete"/>, and the host decides
+    /// whether to wait. A node of another tree, or <c>default</c>, has nothing to settle.
+    /// </summary>
+    /// <param name="node">The node to finish.</param>
+    /// <param name="stopping">Fires when the host wants the work to end; checked at every step.</param>
+    public SettleStatus Settle(KsNode node, CancellationToken stopping)
+    {
+        if (node.Tree != this || this.IsDisposed)
+        {
+            return SettleStatus.Done;
+        }
+
+        var meter = KsBudget.Stoppable(stopping);
+        return node.Metered(meter).SettleWork();
+    }
+
+    /// <summary>
+    /// The resumable walk of every repeat on the tree's kept spine, in input order; see
+    /// <see cref="StructureWalk"/>. One per tree: the same object every time.
+    /// </summary>
+    public StructureWalk Walk => LazyInitializer.EnsureInitialized(ref this.walk, () => new StructureWalk(this))!;
+
+    /// <summary>
+    /// Which node holds the byte at <paramref name="offset"/>, found top down: the root attribute
+    /// containing it (a few header reads), then the element of a repeat containing it (arithmetic,
+    /// or the walk's checkpoints and a block of steps), then down into that element. Past where the
+    /// walk has reached it walks under <paramref name="budget"/> and comes back
+    /// <see cref="KsLocationStatus.Pending"/> when that runs out, with what it walked kept. A
+    /// positioned instance is somewhere else by definition and is not searched. Never throws.
+    /// </summary>
+    /// <param name="offset">The byte, from the start of the input.</param>
+    /// <param name="budget">What the query may spend; every node of the path carries it. <c>null</c> for no limit.</param>
+    public KsLocation Locate(long offset, KsBudget? budget) => Locator.Locate(this, offset, budget);
+
+    /// <summary>Whether the index snapshot this tree was opened with was taken up: it was made by the same spec and started at the same place. False when none was given or it did not match - the tree then walks for itself.</summary>
+    public bool AdoptedIndex => this.adopted is not null;
+
+    /// <summary>
+    /// What this tree's walks have found so far, as plain immutable data a host may keep as long as
+    /// it likes and hand to <see cref="KsySpecOpening.Open(Specs.KsySpec, IBinaryInput, long, KsIndexSnapshot?)"/> over the same bytes:
+    /// the checkpoints of every array on the kept spine that has been walked, and how each walk
+    /// ended. Reads nothing and does no work; call it after the walk has run (or part way: a walk
+    /// still open resumes where it was). Nothing to dispose.
+    /// </summary>
+    public KsIndexSnapshot DetachIndex()
+    {
+        var arrays = new Dictionary<string, KsIndexSnapshot.WalkRecord>(StringComparer.Ordinal);
+        if (!this.IsDisposed)
+        {
+            Gather(this.RootObject, arrays);
+        }
+
+        return new KsIndexSnapshot(this.Compiled.Fingerprint, this.Start, arrays);
+    }
+
+    internal KsIndexSnapshot.WalkRecord? AdoptedWalk(string path) => this.adopted is not null && this.adopted.Arrays.TryGetValue(path, out var record) ? record : null;
+
+    private static void Gather(KsObject owner, Dictionary<string, KsIndexSnapshot.WalkRecord> into)
+    {
+        var path = owner.KeptPath;
+        if (path is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < owner.Definition.Seq.Count; i++)
+        {
+            if (owner.MemoIfMade(i) is not { } memo)
+            {
+                continue;
+            }
+
+            if (memo.Array is { IsArithmetic: false } array)
+            {
+                if (array.DetachWalk() is { } record)
+                {
+                    into[path + "/" + owner.Definition.Seq[i].Name] = record;
+                }
+            }
+            else if (memo.FindChild(0) is { } child)
+            {
+                Gather(child, into);
+            }
+        }
+    }
 
     internal CompiledSpec Compiled { get; }
 
@@ -73,11 +173,24 @@ public static class KsySpecOpening
     /// <param name="spec">The spec to read with.</param>
     /// <param name="input">The bytes to read; not released by the tree.</param>
     /// <param name="at">Where the format starts, from the start of the input; never negative.</param>
-    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at)
+    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at) => spec.Open(input, at, null);
+
+    /// <summary>
+    /// As <see cref="Open(KsySpec, IBinaryInput, long)"/>, taking up the walks an earlier tree kept
+    /// (<see cref="KsTree.DetachIndex"/>) so this one does not walk again. A snapshot made by another
+    /// spec, or for a format that started elsewhere, is ignored - <see cref="KsTree.AdoptedIndex"/>
+    /// says which - and one for the same spec is trusted: that the bytes are the same is the host's to
+    /// know (Argonaut keys it by origin and checks the origin's version). Reads nothing.
+    /// </summary>
+    /// <param name="spec">The spec to read with.</param>
+    /// <param name="input">The bytes to read; not released by the tree.</param>
+    /// <param name="at">Where the format starts, from the start of the input; never negative.</param>
+    /// <param name="kept">A snapshot from an earlier tree over the same bytes; null for none.</param>
+    public static KsTree Open(this KsySpec spec, IBinaryInput input, long at, KsIndexSnapshot? kept)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(input);
         ArgumentOutOfRangeException.ThrowIfNegative(at);
-        return new KsTree(CompiledSpec.For(spec), input, at);
+        return new KsTree(CompiledSpec.For(spec), input, at, kept);
     }
 }

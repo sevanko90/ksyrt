@@ -8,7 +8,7 @@ suite, and agreement with the reference compiler's output over the format galler
 Its first host is Argonaut's hex view; that integration is planned in Argonaut
 (`docs/kaitai-interpreter-plan.md` there).
 
-Status: steps 1 to 3 done - the input contract and `Streams` (the stream value type, every
+Status: steps 1 to 5 done - the input contract and `Streams` (the stream value type, every
 primitive, byte ranges, encodings), tested against the C# runtime as an oracle; `Specs` (a `.ksy`
 loaded into positioned keys and its structure, diagnostics, specs built in code, the YAML
 writer), with Kaitai's test-suite specs vendored and every one loading clean; and `Expressions`
@@ -19,7 +19,11 @@ self-contained expected values ported; and the lazy core (the object graph with 
 parameters, value and positioned instances, the three repeats by arithmetic or a forward walk,
 the checker over resolved names, and the public tree: `spec.Open`, `KsNode` structs), with the
 conformance runner passing 278 of the suite's 320 cases - the rest wait on `process:` (23),
-imports (16), opaque types (2), and one debug-mode case. Next: step 5, large-file guarantees.
+imports (16), opaque types (2), and one debug-mode case; and the large-file guarantees (a walk
+allocating about 8 bytes an element, checkpoints with recent blocks, each repeat's class from the
+spec, budgets whose pending results are never memoised, `Settle`, a resumable `StructureWalk`,
+`Locate`, index snapshots, and constant look-back carried by the checkpoints). Next: step 6,
+processing, hooks and imports.
 
 ## Why interpret Kaitai
 
@@ -56,7 +60,9 @@ imports (16), opaque types (2), and one debug-mode case. Next: step 5, large-fil
 - **It never blocks and never throws out of the tree API.** A value needing more work than the
   caller allowed comes back pending; one that cannot be read comes back as an error on its node,
   and the rest stays readable - the way the Kaitai web IDE shows a partial parse.
-- **It targets the current Kaitai language (0.11)** and lists what it does not support.
+- **It targets the current Kaitai language (0.11)** and lists what it does not support. Kaitai
+  2.0 (alpha since 2026-11-26) is a second language a spec can be read as, chosen when the spec
+  is loaded - see "Language versions".
 
 ## The input
 
@@ -519,6 +525,66 @@ characters, so a UTF-8 span API would only decode first.
   and styles, `\n` line ends everywhere; comments are not kept. A written spec loads back to the
   same content (`SameContent`: positions and meaning-neutral quoting ignored).
 
+### Language versions
+
+Kaitai Struct 2.0.0-alpha.1 (2026-11-26) breaks the language in a few places; everything else it
+changes also goes into the next 1.x release. So there are two languages, and 0.x and 1.x are one
+of them:
+
+```csharp
+public enum KsLanguage { V1, V2 }    // V1: 0.x and 1.x, which agree
+```
+
+**What 2.0 changes, for an interpreter** (from the announcement and the compiler's release notes;
+re-check against the final release):
+
+- **Enums** declare their underlying integer type in `type` and list their entries under
+  `values`; the 0.x form (a bare map of numbers to names) is rejected. An enum's values must fit
+  its type, and a field may use an enum only if its integer type fits the enum's. Enums gain
+  `doc` and `doc-ref`.
+- **Integer typing in expressions.** A literal takes the smallest type that fits (0..127 `s1`,
+  128..255 `u1`, then the first of `s4`, `u4`, `s8`, `u8`); operands narrower than 32 bits are
+  promoted to `s4` (except in `?:`); mixing a signed operand with `u4` or `u8` is an error, except
+  `s8` with `u4`; negating an unsigned value, a literal outside 64 bits, and a constant shift past
+  the promoted width are errors. Only a plain literal takes its type from its value (`~1` is
+  `s4`).
+- **Bit fields** (`bX`) are stored in the smallest unsigned type that fits (`b12` is `u2`), not
+  `u8`. This changes results, not only what compiles: a 0.11 spec doing 64-bit arithmetic on a
+  `b12` can compile under 2.0 and mean something else.
+- **Not a change for an interpreter**: byte-aligned reads after bit reads now align in the
+  runtimes rather than in generated code. The semantics are the same, and Ksyrt already does what
+  the generated code did.
+- **Imports**: the compiler no longer bundles the format library, so an absolute import
+  (`/common/vlq_base128_le`) resolves only through the host's import resolver.
+
+**The language belongs to the spec, not to an input.** It changes how a spec compiles - the enum
+reader, the checker's integer rules, a bit field's type - and a spec is loaded once and opened
+over many inputs. So it is decided at `KsySpec.Load`, never at `Open`:
+
+```csharp
+var spec = KsySpec.Load(text, new SpecOptions { AssumedLanguage = KsLanguage.V1 });
+spec.Language          // what the spec is read as
+spec.LanguageSource    // Declared, Inferred or Assumed: where that came from, for a host to show
+```
+
+**Which language a spec is read as**, first answer wins:
+
+1. **`meta/ks-version`, when present.** In 0.x it is the minimum compiler version the spec
+   needs, so below 2 is V1 and 2 or above is V2. (To confirm against 2.0's documentation or
+   compiler source: neither the announcement nor the release notes say what `ks-version` means in
+   2.0, whether it becomes required, or what its absence means.)
+2. **The spec's own syntax.** An enum with `type` and `values` can only be V2; an enum that is a
+   bare map of numbers can only be V1. Most specs have enums, so most are settled here. A spec
+   with both forms is a diagnostic, not a guess.
+3. **`SpecOptions.AssumedLanguage`**, V1 by default, because the format gallery and every spec
+   written so far is 0.x. Integer typing cannot be detected - the same expression is valid in
+   both and means different things - and that is the case the option is for.
+
+**One engine, switched where the languages differ**: the enum reader in `Specs`, a typing-rules
+object the checker and evaluator take in `Expressions`, and a bit field's storage type. Never a
+forked copy of a feature. Kaitai's test suite for 2.0 is vendored beside the 0.11 one with a pass
+list of its own, and every 0.11 conformance case keeps passing as V1.
+
 ## Testing
 
 Almost none of the expected values are written by hand:
@@ -587,19 +653,217 @@ Each step ends with its tests passing and the package usable for what it covers.
    and an object per element), and `TryGetCount` on an `until`/`eos` array walks unbudgeted.
 5. **Large-file guarantees.** Static size analysis, each repeat's classification, arithmetic
    arrays, checkpoints with look-back state, budgets, `Settle` with cancellation, `StructureWalk`,
-   `Locate`, index snapshots, and the counting, synthetic and growing input tests.
-6. **Processing, hooks and imports.** Decoding views for `xor` and `rol`/`ror`; zlib into pooled
+   `Locate`, index snapshots, and the counting, synthetic and growing input tests. Designed in
+   "Step 5 in detail" below. **Done**, with what it found:
+   - **Look-back reaches other instances, not the one being defined.** The checker rejects a
+     value instance that reads itself (`value: _parent.samples[_index - 1].value + delta`) as a
+     type-inference cycle, so the delta example cannot be written; an element reading a different
+     instance of the elements before it (`pair = scaled + samples[_index - 1].scaled`) is carried
+     by the checkpoints. Look-back the checkpoints cannot carry (a switch element, a terminator,
+     `repeat-until`, `size-eos`, a reach over 8, a subscript other than `_index - k`) is
+     `Arbitrary`: read forwards from the array's start, pending under a budget.
+   - **A budget too small to finish one element, or one block of look-back steps, never makes
+     progress**: such a node needs `Settle`, which the README says (step 7).
+   - **Navigation under a budget** reaches pending nodes (`Budgeted(b)["a"][3]["c"]` while `a`
+     is still pending) that resolve once their parents do, equal and hashing equal to the node
+     they become - a host keys rows by them.
+   - **Speed.** Allocation fell about 100x (a 100,000-record walk: 97 MB to 0.8 MB), at a cost
+     of about 24% in walk time and 130 ns on a small read, from the struct `Placement` and the
+     scratch objects. Kept: the read cost is invisible per row, and recovering the walk cost
+     needed more branching on the kept-object path. The lever that matters is elsewhere: an
+     element of a small user type costs about 170 ns, ten times a primitive element, which is
+     seconds on a multi-GB file of small records. Profiling that is in step 6.
+6. **Processing, hooks and imports.** First, a profile of the per-element cost of a user-type
+   element in a walk (about 170 ns against about 18 ns for a primitive one), against a real
+   format (a ZIP central directory, a container's chunk list), taking only changes that leave the
+   code as clean or cleaner. Decoding views for `xor` and `rol`/`ror`; zlib into pooled
    chunks with the memory cap, the ratio guard, `ISpillStore` and eviction; `ReadOptions`;
    custom processors, opaque types, the import resolver. `NoSpillStore` as the default.
    `Ksyrt.Storage`: `TempFileSpillStore` and `MappedInputSource` (wanted earlier by tests and the
    README example, so it may land with step 4); tests that a store's files are gone once its
    buffers and the store are disposed, and that a store which never receives a spill creates none.
+   **Ready for 2.0**, small and cheap: `meta/ks-version` read, `spec.Language` and
+   `LanguageSource` (always V1 until step 8), and a spec in 2.0's enum syntax (or declaring
+   `ks-version: 2` or above) loads with one clear diagnostic - "Kaitai Struct 2.0 specs are not
+   supported yet" - rather than unknown-key errors.
 7. **Complete.** The `ksdump`-shaped JSON writer, the gallery agreement tests, robustness tests,
    benchmarks, the README's list of what is unsupported and where Ksyrt differs, the README's
    usage example (below), a first package release.
+8. **Kaitai Struct 2.0**, once 2.0 reaches beta (its integer rules are still work in progress in
+   the alpha, so building against them earlier would be built twice). `KsLanguage.V2` end to end
+   as "Language versions" describes: the enum syntax, the integer typing rules in the checker and
+   the evaluator, bit fields' storage types, `SpecOptions.AssumedLanguage`, and the 2.0 test suite
+   vendored with its own pass list. The YAML writer writes a spec in the language it was read as.
 
 "Complete" means: every conformance case is either passing or on a written list with a reason,
 the gallery formats agree with the reference compiler, and the laziness tests hold.
+
+### Step 5 in detail: large-file guarantees
+
+Step 4 left a correct graph that does too much work, and keeps too much, on a big input: a walk
+keeps every element's start, allocates about 1 KB an element, and runs to wherever it is asked
+with no limit. Step 5 makes the cost of every query bounded and visible. In order of dependency:
+
+**1. A walk allocates nothing per element.** The walk's cost is what a host pays for every
+megabyte, so this comes first, with a test that holds it.
+
+- `Placement` becomes a `readonly struct`. A memo still publishes by compare-and-swap, so
+  `MemberMemo` boxes a placement once, when it is kept - one per attribute per kept object, not
+  one per element walked.
+- A walk reuses one transient element object per nesting level instead of making one per
+  element: `KsObject` gains a reset to a new start (clearing its memos) that only a walk may
+  call, on an object that `TransientChildren` made and so nothing outside the walk can hold.
+  Child objects created inside it are transient the same way, and are dropped with the reset.
+- The `EvaluationContext` of a walk is already reused; nothing else on the loop may allocate.
+- **Test**: walking 1,000,000 elements of a size-only format (a length-prefixed record) allocates
+  under 64 bytes an element, measured with `GC.GetAllocatedBytesForCurrentThread` around the
+  walk, and the same for a fixed-size user type through `Locate`. `ReadBenchmarks` gains a walk
+  per megabyte for each repeat class.
+
+**2. Each repeat's class, from the spec.** Worked out once per attribute when it is compiled, and
+public, because a host says "this format is read from the start" from it before anything is read
+(Argonaut's 2.3):
+
+```csharp
+public enum RepeatAccess { Arithmetic, SizeOnlyWalk, FullParseWalk }
+```
+
+- **Arithmetic**: `repeat: expr` with a fixed element size (`ElementPlan.FixedBits`, which step 4
+  has). Static size analysis is extended where it is cheap: a `switch-on` whose cases (and
+  default) all have one fixed size is fixed; an `if` is not, ever.
+- **SizeOnlyWalk**: the element's end comes from sizes alone - a sized element (`size:`), or a
+  user type whose `seq` is placed by `size:`, fixed sizes and the small integers they name - with
+  no terminator, no `repeat: until` condition reading element values, and no nested walk.
+- **FullParseWalk**: anything else (a terminator, `size-eos` inside an unsized element, a nested
+  unsized repeat, a `repeat-until` testing a value).
+- Exposed as `KsNode.RepeatAccess` (null for a node that is not an array) and, without opening an
+  input, by `spec.AnalyseRepeats()` in `Ksyrt.Tree`: every repeated attribute by type path and
+  name, with its class and look-back kind (below). Tables (`pos:` instances) are not repeats and
+  need no class: they are constant time already.
+
+**3. Checkpoints instead of every start.** A walk keeps a **checkpoint every 1,024 elements**
+(element `k × 1024` → its start bit, in a growable `long[]`), so ten million elements cost about
+ten thousand longs.
+
+- Element `i` is found from checkpoint `i / 1024` and at most 1,023 placements forward.
+- Drawing rows asks for consecutive elements, which would cost up to 1,023 steps each. So an array
+  also keeps a **few recent blocks**: the starts of whole 1,024-element blocks it stepped through
+  (8 KB each), at most four, in an immutable array replaced by compare-and-swap, the oldest
+  dropped. Memory stays bounded per array; scrolling costs one block walk per 1,024 rows.
+- The snapshot rules of step 4 stay: published immutable, only ever replaced by one that reached
+  further, slots past the published count harmless because every walk writes the same values.
+- An `until`/`eos` array reports "at least `n`" (`ElementsFound`) and whether it is complete, as
+  now.
+
+**4. Look-back state.** The checker finds, per repeated attribute, the references its element's
+expressions make to the same array:
+
+- **None**: the element is placed and read from its start alone.
+- **Constant** (`_parent.items[_index - k].member`, `k` constant, `member` a `seq` scalar or a
+  value instance of the element type, one level deep): each checkpoint stores the `k` values the
+  references read (`KsValue`, a struct, so `k × members` values a checkpoint). Restarting at a
+  checkpoint seeds the elements before it as stubs whose memo for that member is already
+  published. Stepping forward from a checkpoint is iterative and keeps a sliding window of the
+  last `k` element objects, so `items[_index - 1]` finds the previous element there and never
+  recurses - which is what makes a delta-encoded array of a million elements readable at all
+  (today it recurses to element 0 and hits the nesting limit).
+- **Arbitrary** (any other reference to the array from its elements): forward only. Reading
+  element `i` steps from the array's start with a window over everything; under a budget it comes
+  back pending rather than running long. `AnalyseRepeats` reports it, so a host can say so.
+
+**5. Budgets.** A budget is a meter of work, carried by the node a host asks through:
+
+```csharp
+public sealed class KsBudget
+{
+    public KsBudget(long bytesRead, long steps);   // what the queries through it may spend, together
+    public static KsBudget Unlimited { get; }      // what an unbudgeted node uses
+    public bool IsSpent { get; }
+    public void Refill();                          // back to what it was made with: one per frame
+}
+
+KsNode Budgeted(KsBudget budget);                  // this node, and every node reached from it, metered
+```
+
+- A node made by `Budgeted` carries the budget, and so does every child, element and `Locate`
+  path reached from it; a node without one is unlimited, which is right for small formats and for
+  a background thread, and wrong for drawing - the README says so. Node equality ignores the
+  budget.
+- Every public member that can do work (`ReadValue`, `Status`, `Range`, the indexers,
+  `TryGetCount`, `ElementsFound`, the enumerator) installs the node's meter for the call, in a
+  thread-static scope, and the internals charge it where work happens: bytes read through
+  `KsStream` (not `CanRead`, which reads nothing), and one step per element placed or attribute
+  placed. Past the budget, the work stops and comes back **pending** - `KsEvaluation.Pending`,
+  `KsNodeStatus.Pending` - with the progress made so far published, so asking again (with a
+  refilled budget, or after a settle) carries on rather than starting over.
+- **Pending is never memoised**, exactly like `Incomplete` and the nesting limit
+  (`KsObject.IsTransient`): every place step 4 refuses to publish `Incomplete` refuses `Pending`
+  too, and an expression that meets a pending operand is pending, not failed. This is the step's
+  main correctness risk; the tests below check it at each memo.
+- The runtime still never blocks and has no threads. A budget is not thread-safe and belongs to
+  one thread's queries at a time.
+
+**6. `Settle`.** `tree.Settle(node, CancellationToken stopping)` does a node's pending work with
+no budget, on the calling thread, checking `stopping` at every step: its value for a scalar, its
+end for an object, its count and end for an array - not its descendants. It returns `Done`,
+`Incomplete` (the input has not arrived; the host waits and calls again) or `Stopped`. Stopping is
+transient like pending: nothing half-done is kept, but everything finished before it is.
+
+**7. `StructureWalk`.** `tree.Walk` walks, in input order, every repeat on the **kept spine**: the
+root, and the objects of its `seq` attributes that are not repeated, recursively. Arrays inside an
+element are not walked: elements are transient, and `Locate` walks inside the one element it needs.
+
+```csharp
+public sealed class StructureWalk
+{
+    WalkStatus Advance(long byteBudget, CancellationToken stopping); // Progressed, Complete, Incomplete
+    long ReachedOffset { get; }                                      // absolute byte the checkpoints cover
+}
+```
+
+- `byteBudget` is **distance covered in the input**, not bytes read: a size-only walk covers a
+  4 MB slice reading a few kilobytes, and progress is reported in the input's terms.
+- It drives the same `Advance` the arrays use, so its checkpoints are the ones lookups read.
+- `Incomplete` when the walk reached what has arrived of an unsettled input; the host waits
+  (`WaitForLength`) and calls again. It holds nothing of its own (the Ownership table).
+
+**8. `Locate`.** `tree.Locate(long offset, KsBudget budget)` returns the path from the root to the
+deepest node whose range holds byte `offset`, or pending:
+
+- An object: its `seq` attributes are placed in order until one holds the offset (instances are
+  not searched - a positioned instance is somewhere else by definition).
+- An array: arithmetic, or a binary search over the checkpoints and recent blocks, then steps
+  within the block; past the walk's reach it walks under the budget and comes back pending if the
+  budget runs out first.
+- Descends into a user-type element or a sized sub-stream; stops at a scalar, a string or bytes.
+- `KsLocation`: a status (`Found`, `Pending`, `Incomplete`, `Outside` - before the root or past
+  its end) and the nodes root first, each carrying the budget.
+
+**9. Index snapshots.** `tree.DetachIndex()` returns a `KsIndexSnapshot`: plain immutable data -
+the spec's fingerprint (a SHA-256 of its YAML as `ToYaml` writes it, computed once per
+`CompiledSpec`), the tree's start, and for each walked array on the kept spine its path, its
+checkpoints, its look-back values and how its walk ended (complete, failed, or open at a count).
+`spec.Open(input, at, kept)` adopts a snapshot whose fingerprint and start match, and ignores one
+that does not (`KsTree.AdoptedIndex` says which). Whether the bytes are the same is the host's to
+know. Recent blocks are not kept: they are a cache.
+
+**Tests**, beside each piece's own:
+
+- **Counting input**: element 9,000,000 of a size-only walk after `StructureWalk` reads only the
+  checkpoint's block; `Locate` of a byte 3 GB into a synthetic input reads the headers on its path
+  and the steps of one block; a snapshot adopted into a new tree answers the same with no walk.
+- **Budgets**: a query with a small budget comes back pending and its progress persists; the next
+  query with a refilled budget carries on; a pending result never ends up in a memo (read pending,
+  refill, read again: the value is right, at every memo kind - placement, value instance, array
+  count, element object).
+- **Growing input**: `StructureWalk` stops `Incomplete` at what has arrived and resumes as the
+  input grows; an `eos` array's count is not final until the input settles; `Settle` waits for
+  nothing and returns `Incomplete`.
+- **Look-back**: a delta-encoded array of 1,000,000 elements reads element 999,999 correctly,
+  bounded by the checkpoint, with no nesting-limit error; an arbitrary look-back is reported and
+  comes back pending under a small budget.
+- **Lazy equals eager** and the conformance pass list still hold; random budgets in the lazy
+  equals eager test (refilling until done) give the same answers.
 
 ### The README's usage example
 

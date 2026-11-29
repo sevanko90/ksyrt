@@ -22,6 +22,7 @@ internal sealed class AttributeDefinition
     private KsType? memberType;
     private AttributePlan? plan;
     private ValueInstanceCompilation? valueCompilation;
+    private Repeats.LookBackInfo? lookBack;
 
     public AttributeDefinition(TypeDefinition owner, SpecAttribute source, int index)
     {
@@ -100,6 +101,19 @@ internal sealed class AttributeDefinition
 
         known = AttributeCompiler.Compile(this);
         Volatile.Write(ref this.plan, known);
+        return known;
+    }
+
+    /// <summary>What the elements of this repeated attribute read of earlier elements of the same array; worked out once.</summary>
+    public Repeats.LookBackInfo GetLookBack()
+    {
+        var known = Volatile.Read(ref this.lookBack);
+        if (known is null)
+        {
+            known = Repeats.LookBackInfo.Of(this);
+            Volatile.Write(ref this.lookBack, known);
+        }
+
         return known;
     }
 

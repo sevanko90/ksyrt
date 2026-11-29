@@ -40,7 +40,7 @@ internal sealed class EvaluationContext(KsObject self, long cursorBits) : IExpre
     /// an instance that attribute asks for while it is read). Worked out only when asked for, so an
     /// instance that never mentions <c>_io</c> does not wait for the sequence.
     /// </summary>
-    public int SequenceCursor { get; init; } = NotInSequence;
+    public int SequenceCursor { get; set; } = NotInSequence;
 
     /// <summary>The cursor is <see cref="CursorBits"/>.</summary>
     public const int NotInSequence = -2;
@@ -56,6 +56,16 @@ internal sealed class EvaluationContext(KsObject self, long cursorBits) : IExpre
 
     /// <summary>The value a switch is on, for <c>_on</c>; set only while its cases are compared.</summary>
     public KsValue? On { get; set; }
+
+    /// <summary>Makes this context what <c>new EvaluationContext(Self, cursorBits)</c> is, so a scratch object can use one again.</summary>
+    public void Reconfigure(long cursorBits)
+    {
+        this.CursorBits = cursorBits;
+        this.SequenceCursor = NotInSequence;
+        this.Index = -1;
+        this.Current = null;
+        this.On = null;
+    }
 
     /// <summary>Evaluates <paramref name="expression"/> here.</summary>
     public KsEvaluation Evaluate(KsExpression expression) => expression.Evaluate(this);
@@ -96,6 +106,8 @@ internal sealed class EvaluationContext(KsObject self, long cursorBits) : IExpre
                         break;
                     case PlacementState.Incomplete:
                         return KsEvaluation.Incomplete;
+                    case PlacementState.Pending:
+                        return KsEvaluation.Pending;
                     default:
                         return KsEvaluation.Failed(reached.Error?.Message ?? "The sequence could not be placed.");
                 }

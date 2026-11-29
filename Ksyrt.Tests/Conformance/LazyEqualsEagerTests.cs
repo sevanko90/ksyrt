@@ -1,4 +1,6 @@
 using System.Globalization;
+using Ksyrt.Budgets;
+using Ksyrt.Expressions;
 using Ksyrt.Input;
 using Ksyrt.Specs;
 using Ksyrt.Tests.Support;
@@ -39,6 +41,65 @@ public class LazyEqualsEagerTests
             var actual = Describe(node);
             Assert.True(actual == expected[path], $"{path}: read out of order it is {actual}, in order {expected[path]}.");
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(KstCase.IdData), MemberType = typeof(KstCase))]
+    public void ReadingUnderRandomBudgets_RefilledUntilDone_GivesTheSameAnswers(string id)
+    {
+        var kst = KstCase.Read(id);
+        var spec = KsySpec.Load(ConformanceSpecs.Formats.Read(id + ".ksy"));
+        var bytes = KstCase.ReadInput(kst.Data);
+
+        using var inOrder = spec.Open(new MemoryInput(bytes));
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal);
+        var visited = 0;
+        Collect(inOrder.Root, expected, ref visited);
+
+        var random = new Random(id.GetHashCode(StringComparison.Ordinal) ^ 0x5eed);
+        using var budgeted = spec.Open(new MemoryInput(bytes));
+        var budget = new KsBudget(bytesRead: 1 << 20, steps: random.Next(32, 129));
+        var paths = expected.Keys.ToList();
+        random.Shuffle(CollectionsMarshalAsSpan(paths));
+        foreach (var path in paths)
+        {
+            var actual = DescribeUnderBudget(budgeted.Root.Budgeted(budget), path, budget);
+            Assert.True(actual == expected[path], $"{path}: under a budget it is {actual}, unbudgeted {expected[path]}.");
+        }
+    }
+
+    /// <summary>Finds <paramref name="path"/> and describes it, refilling the budget while anything is pending; a node a budget is too small for is finished unbudgeted, as a host would settle it.</summary>
+    private static string DescribeUnderBudget(KsNode root, string path, KsBudget budget)
+    {
+        var node = root;
+        foreach (var step in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            Refilled(budget, () => node.Kind is KsNodeKind.Object or KsNodeKind.Array ? node.ReadValue().Status == ExpressionStatus.Pending : false);
+            node = long.TryParse(step, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && node.Kind == KsNodeKind.Array ? node[index] : node[step];
+        }
+
+        string result = string.Empty;
+        var finished = Refilled(budget, () =>
+        {
+            result = Describe(node);
+            return result.StartsWith("Pending|", StringComparison.Ordinal) || node.ReadValue().Status == ExpressionStatus.Pending;
+        });
+        return finished ? result : Describe(Find(node.Tree!.Root, path));
+    }
+
+    private static bool Refilled(KsBudget budget, Func<bool> stillPending)
+    {
+        for (var tries = 0; tries < 500; tries++)
+        {
+            if (!stillPending())
+            {
+                return true;
+            }
+
+            budget.Refill();
+        }
+
+        return false;
     }
 
     private static Span<string> CollectionsMarshalAsSpan(List<string> list) => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);

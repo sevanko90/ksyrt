@@ -242,6 +242,12 @@ public partial struct KsStream
     /// </summary>
     private readonly ReadStatus Fetch(long offset, int count, Span<byte> scratch, out ReadOnlySpan<byte> run)
     {
+        if (!Budgets.KsBudget.TrySpendBytes(count))
+        {
+            run = default;
+            return ReadStatus.Pending;
+        }
+
         if (count <= this.end - offset)
         {
             // The fast path: bytes served whole have arrived, so there is no length to ask about.

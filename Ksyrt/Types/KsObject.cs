@@ -37,9 +37,10 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
     private const int UndecidedEndian = 3;
 
     private readonly MemberMemo?[] memos;
-    private readonly KsValue[] arguments;
-    private readonly KsStream io;
+    private KsValue[] arguments;
+    private KsStream io;
     private int endianState;
+    private EvaluationContext? spareContext;
 
     /// <summary>Makes the object of <paramref name="definition"/> whose attributes start at <paramref name="startBits"/> of <paramref name="io"/>.</summary>
     /// <param name="definition">The type.</param>
@@ -51,8 +52,10 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
     /// <param name="container">The object whose attribute this is, for the node's path; null for the root.</param>
     /// <param name="member">The attribute of <paramref name="container"/> it is the value of; null for the root.</param>
     /// <param name="elementIndex">Its place in the attribute's array; -1 when the attribute does not repeat.</param>
-    public KsObject(TypeDefinition definition, KsTree tree, KsObject? parent, KsStream io, long startBits, KsValue[] arguments, KsObject? container = null, AttributeDefinition? member = null, long elementIndex = -1)
+    /// <param name="isWalkScratch">Whether a walk recycles it: see <see cref="IsWalkScratch"/>.</param>
+    public KsObject(TypeDefinition definition, KsTree tree, KsObject? parent, KsStream io, long startBits, KsValue[] arguments, KsObject? container = null, AttributeDefinition? member = null, long elementIndex = -1, bool isWalkScratch = false)
     {
+        this.IsWalkScratch = isWalkScratch;
         this.Container = container;
         this.Member = member;
         this.ElementIndex = elementIndex;
@@ -65,6 +68,15 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         this.memos = new MemberMemo?[definition.Seq.Count + definition.Instances.Count];
     }
 
+    /// <summary>
+    /// Whether this object belongs to a walk, which moves it from element to element
+    /// (<see cref="ResetTo"/>) instead of making an object for each, so walking a million elements
+    /// allocates nothing per element. Such an object is reachable only from the one thread's walk
+    /// that made it - nothing outside the walk can hold it - and so its memos need no
+    /// compare-and-swap. Objects it makes while placed are scratch the same way.
+    /// </summary>
+    public bool IsWalkScratch { get; }
+
     /// <summary>The object whose attribute this object is the value of; null for the root. Not always the <see cref="Parent"/>: <c>parent:</c> can name another.</summary>
     public KsObject? Container { get; }
 
@@ -72,7 +84,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
     public AttributeDefinition? Member { get; }
 
     /// <summary>Which element of the attribute's array this object is; -1 when the attribute does not repeat.</summary>
-    public long ElementIndex { get; }
+    public long ElementIndex { get; private set; }
 
     /// <summary>The type of the object.</summary>
     public TypeDefinition Definition { get; }
@@ -81,10 +93,10 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
     public KsTree Tree { get; }
 
     /// <summary>The object it is an attribute of; null for the root.</summary>
-    public KsObject? Parent { get; }
+    public KsObject? Parent { get; private set; }
 
     /// <summary>Where its first attribute starts, in bits from the start of the input.</summary>
-    public long StartBits { get; }
+    public long StartBits { get; private set; }
 
     /// <summary>The stream the object reads (a copy: a stream is a value, and this one is never moved).</summary>
     public KsStream Io => this.io;
@@ -97,6 +109,50 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
     /// <inheritdoc/>
     public KsEvaluation ReadName(int slot) => this.ReadSlot(slot);
+
+    /// <summary>
+    /// Moves a scratch object to the next element a walk reaches: every memo forgotten, the stream,
+    /// start, parent and arguments the new element's. Only the walk that owns the object may call it.
+    /// </summary>
+    public void ResetTo(KsObject? parent, KsStream io, long startBits, KsValue[] arguments, long elementIndex)
+    {
+        this.Parent = parent;
+        this.io = io;
+        this.StartBits = startBits;
+        this.arguments = arguments;
+        this.ElementIndex = elementIndex;
+        this.endianState = 0;
+        foreach (var memo in this.memos)
+        {
+            (memo as ScratchMemo)?.Reset();
+        }
+    }
+
+    /// <summary>
+    /// An evaluation context at <paramref name="cursorBits"/> for this object: the one this object
+    /// kept from last time when it is a scratch object (nothing else can be using it), otherwise a
+    /// new one. Give it back with <see cref="ReturnContext"/>; forgetting only costs an allocation.
+    /// </summary>
+    public EvaluationContext RentContext(long cursorBits)
+    {
+        if (this.IsWalkScratch && this.spareContext is { } spare)
+        {
+            this.spareContext = null;
+            spare.Reconfigure(cursorBits);
+            return spare;
+        }
+
+        return new EvaluationContext(this, cursorBits);
+    }
+
+    /// <summary>Gives back a context from <see cref="RentContext"/>, to be used again by a scratch object.</summary>
+    public void ReturnContext(EvaluationContext? context)
+    {
+        if (this.IsWalkScratch && context is not null)
+        {
+            this.spareContext = context;
+        }
+    }
 
     /// <summary>The memo of the attribute or instance <paramref name="attribute"/>, made on first use.</summary>
     public MemberMemo MemoOf(AttributeDefinition attribute) => this.MemoAt(attribute.IsInstance ? this.Definition.Seq.Count + attribute.Index : attribute.Index);
@@ -126,7 +182,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
     public Placement PlaceSeq(int index)
     {
         var memo = this.MemoAt(index);
-        if (memo.Placement is { } known)
+        if (memo.TryGetPlacement(out var known))
         {
             return known;
         }
@@ -150,14 +206,19 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 var attribute = this.Definition.Seq[k];
                 var current = this.MemoAt(k);
                 Placement placed;
-                if (previous is { State: PlacementState.Failed })
+                if (previous is { State: PlacementState.Failed } blocker)
                 {
-                    placed = Placement.Failed(previous.EndBits, KsError.Blocked(attribute.Name, previous.Error!));
+                    placed = Placement.Failed(blocker.EndBits, KsError.Blocked(attribute.Name, blocker.Error!));
                 }
                 else
                 {
+                    if (!KsBudget.TrySpendStep())
+                    {
+                        return Placement.Deferred;
+                    }
+
                     placed = this.PlaceAttribute(attribute, current, this.io, previous?.EndBits ?? this.StartBits);
-                    if (placed.State == PlacementState.Incomplete || IsTransient(placed.Error))
+                    if (!placed.CanBeKept)
                     {
                         return placed;
                     }
@@ -166,7 +227,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 previous = current.PublishPlacement(placed);
             }
 
-            return previous!;
+            return previous!.Value;
         }
         finally
         {
@@ -188,7 +249,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             var previous = this.PlaceSeq(index - 1);
             switch (previous.State)
             {
-                case PlacementState.Incomplete:
+                case PlacementState.Incomplete or PlacementState.Pending:
                     return previous;
                 case PlacementState.Failed:
                     return Placement.Failed(previous.EndBits, KsError.Blocked(this.Definition.Seq[index].Name, previous.Error!));
@@ -201,9 +262,9 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         if (plan.If is not null)
         {
             var stopped = ElementReader.CheckCondition(plan.If, new EvaluationContext(this, start), start, out var holds);
-            if (stopped is not null)
+            if (stopped is { } stoppedStart)
             {
-                return stopped;
+                return stoppedStart;
             }
 
             if (!holds)
@@ -268,7 +329,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                     : Placement.Absent(this.StartBits));
             }
 
-            return placed.State == PlacementState.Incomplete || IsTransient(placed.Error) ? placed : memo.PublishPlacement(placed);
+            return placed.CanBeKept ? memo.PublishPlacement(placed) : placed;
         }
         finally
         {
@@ -310,6 +371,8 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         {
             case PlacementState.Incomplete:
                 return ValueState.Incomplete;
+            case PlacementState.Pending:
+                return ValueState.Pending;
             case PlacementState.Failed:
                 if (plan.Repeat != RepeatKind.None || !ElementReader.IsPartiallyReadable(plan.Element!, placement))
                 {
@@ -325,7 +388,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         }
 
         var memo = this.MemoOf(attribute);
-        var stream = memo.HasInstanceStream ? memo.InstanceStream : this.io;
+        var stream = memo.Site?.Stream ?? this.io;
         if (plan.Repeat != RepeatKind.None)
         {
             value = KsValue.FromArray(this.GetArray(attribute, plan, memo, stream, placement.StartBits));
@@ -338,7 +401,46 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
     /// <summary>The array of a repeated attribute, made on first use.</summary>
     public KsArray GetArray(AttributeDefinition attribute, AttributePlan plan, MemberMemo memo, KsStream stream, long startBits)
-        => memo.Array ?? memo.PublishArray(new KsArray(this, attribute, plan, stream, startBits));
+    {
+        if (memo.Array is { } known)
+        {
+            return known;
+        }
+
+        var made = new KsArray(this, attribute, plan, stream, startBits);
+        if (!attribute.IsInstance && this.KeptPath is { } path && this.Tree.AdoptedWalk(path + "/" + attribute.Name) is { } record)
+        {
+            made.AdoptWalk(record);
+        }
+
+        return memo.PublishArray(made);
+    }
+
+    /// <summary>
+    /// The path of this object when it is on the tree's kept spine - the root, or the object of a
+    /// non-repeated <c>seq</c> attribute of one that is - which is what an index snapshot keys by;
+    /// null for anything else (an element, an instance, a scratch object).
+    /// </summary>
+    public string? KeptPath
+    {
+        get
+        {
+            if (this.IsWalkScratch || this.ElementIndex >= 0)
+            {
+                return null;
+            }
+
+            if (this.Container is null || this.Member is null)
+            {
+                return this.Parent is null && ReferenceEquals(this, this.Tree.RootObject) ? string.Empty : null;
+            }
+
+            return this.Member.IsInstance || this.Container.KeptPath is not { } above ? null : above + "/" + this.Member.Name;
+        }
+    }
+
+    /// <summary>The memo of the <c>seq</c> attribute <paramref name="index"/> if one has been made; never makes one.</summary>
+    public MemberMemo? MemoIfMade(int index) => Volatile.Read(ref this.memos[index]);
 
     /// <summary>The value of the slot <paramref name="slot"/> as an expression sees it.</summary>
     public KsEvaluation ReadSlot(int slot)
@@ -381,6 +483,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             {
                 ValueState.Done => KsEvaluation.Done(KsValue.FromBoolean(little)),
                 ValueState.Incomplete => KsEvaluation.Incomplete,
+                ValueState.Pending => KsEvaluation.Pending,
                 _ => KsEvaluation.Failed("The byte order could not be decided."),
             };
         }
@@ -452,9 +555,9 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         var on = context.Evaluate(plan.On);
         if (!on.IsDone)
         {
-            if (on.Status == ExpressionStatus.Incomplete)
+            if (on.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending)
             {
-                return ValueState.Incomplete;
+                return on.Status == ExpressionStatus.Pending ? ValueState.Pending : ValueState.Incomplete;
             }
 
             error = KsObject.ErrorOf(on, "The byte-order switch could not be evaluated.");
@@ -467,9 +570,9 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             var key = context.Evaluate(plan.Keys[i]);
             if (!key.IsDone)
             {
-                if (key.Status == ExpressionStatus.Incomplete)
+                if (key.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending)
                 {
-                    return ValueState.Incomplete;
+                    return key.Status == ExpressionStatus.Pending ? ValueState.Pending : ValueState.Incomplete;
                 }
 
                 error = KsObject.ErrorOf(key, "A byte-order case could not be evaluated.");
@@ -515,6 +618,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         ValueState.Done => KsEvaluation.Done(value),
         ValueState.Absent => Absence.Evaluation,
         ValueState.Incomplete => KsEvaluation.Incomplete,
+        ValueState.Pending => KsEvaluation.Pending,
         _ => error?.Kind == KsErrorKind.Limit ? KsEvaluation.Failed(LimitFailure) : KsEvaluation.Failed(error?.Message ?? "The value could not be read."),
     };
 
@@ -544,6 +648,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         PlacementState.Placed => KsEvaluation.Done(KsValue.FromInt64(placement.EndByte - placement.StartByte)),
         PlacementState.Absent => KsEvaluation.Done(KsValue.FromInt64(0)),
         PlacementState.Incomplete => KsEvaluation.Incomplete,
+        PlacementState.Pending => KsEvaluation.Pending,
         _ => KsEvaluation.Failed(placement.Error?.Message ?? "The attribute could not be placed."),
     };
 
@@ -563,7 +668,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         }
 
         var attribute = index < this.Definition.Seq.Count ? this.Definition.Seq[index] : this.Definition.Instances[index - this.Definition.Seq.Count];
-        var made = new MemberMemo(attribute);
+        var made = this.IsWalkScratch ? new ScratchMemo(attribute) : new MemberMemo(attribute);
         return Interlocked.CompareExchange(ref this.memos[index], made, null) ?? made;
     }
 
@@ -581,22 +686,29 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             return Placement.Failed(startBits, plan.Problem);
         }
 
-        var context = plan.NeedsContext ? new EvaluationContext(this, startBits) : null;
-        if (plan.If is not null)
+        var context = plan.NeedsContext ? this.RentContext(startBits) : null;
+        try
         {
-            var stopped = ElementReader.CheckCondition(plan.If, context!, startBits, out var holds);
-            if (stopped is not null)
+            if (plan.If is not null)
             {
-                return stopped;
+                var stopped = ElementReader.CheckCondition(plan.If, context!, startBits, out var holds);
+                if (stopped is { } stoppedPlacement)
+                {
+                    return stoppedPlacement;
+                }
+
+                if (!holds)
+                {
+                    return Placement.Absent(startBits);
+                }
             }
 
-            if (!holds)
-            {
-                return Placement.Absent(startBits);
-            }
+            return this.PlaceHere(attribute, plan, memo, stream, startBits, context);
         }
-
-        return this.PlaceHere(attribute, plan, memo, stream, startBits, context);
+        finally
+        {
+            this.ReturnContext(context);
+        }
     }
 
     private Placement PlaceHere(AttributeDefinition attribute, AttributePlan plan, MemberMemo memo, KsStream stream, long startBits, EvaluationContext? context)
@@ -612,51 +724,56 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
 
     private Placement PlaceInstanceAtItsPosition(AttributeDefinition instance, AttributePlan plan, MemberMemo memo, EvaluationContext context)
     {
-        var stream = this.io;
-        if (plan.Stream is not null)
+        var site = memo.Site;
+        if (site is null)
         {
-            var evaluation = context.Evaluate(plan.Stream);
-            if (!evaluation.IsDone)
+            var stream = this.io;
+            if (plan.Stream is not null)
             {
-                return evaluation.Status == ExpressionStatus.Incomplete
-                    ? Placement.NotArrived
-                    : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'io' could not be evaluated."));
+                var evaluation = context.Evaluate(plan.Stream);
+                if (!evaluation.IsDone)
+                {
+                    return evaluation.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending
+                        ? Placement.Waiting(evaluation.Status)
+                        : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'io' could not be evaluated."));
+                }
+
+                if (evaluation.Result.AsStream() is not KsStreamValue streamValue)
+                {
+                    return Placement.Failed(this.StartBits, KsError.Expression("The 'io' is not a stream of this input."));
+                }
+
+                stream = streamValue.Stream;
             }
 
-            if (evaluation.Result.AsStream() is not KsStreamValue streamValue)
+            long startBits;
+            if (plan.Position is { } position)
             {
-                return Placement.Failed(this.StartBits, KsError.Expression("The 'io' is not a stream of this input."));
+                var evaluation = context.Evaluate(position);
+                if (!evaluation.IsDone)
+                {
+                    return evaluation.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending
+                        ? Placement.Waiting(evaluation.Status)
+                        : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'pos' could not be evaluated."));
+                }
+
+                if (!evaluation.Result.TryGetInt64(out var offset) || offset < 0)
+                {
+                    return Placement.Failed(this.StartBits, KsError.Expression($"The 'pos' ({evaluation.Result}) is not a position in the stream."));
+                }
+
+                startBits = (stream.Start + offset) * 8;
+            }
+            else
+            {
+                startBits = stream.Offset * 8;
             }
 
-            stream = streamValue.Stream;
+            // Only when both are known: anything not final above published nothing.
+            site = memo.PublishSite(new InstanceSite(stream, startBits));
         }
 
-        long startBits;
-        if (plan.Position is { } position)
-        {
-            var evaluation = context.Evaluate(position);
-            if (!evaluation.IsDone)
-            {
-                return evaluation.Status == ExpressionStatus.Incomplete
-                    ? Placement.NotArrived
-                    : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'pos' could not be evaluated."));
-            }
-
-            if (!evaluation.Result.TryGetInt64(out var offset) || offset < 0)
-            {
-                return Placement.Failed(this.StartBits, KsError.Expression($"The 'pos' ({evaluation.Result}) is not a position in the stream."));
-            }
-
-            startBits = (stream.Start + offset) * 8;
-        }
-        else
-        {
-            startBits = stream.Offset * 8;
-        }
-
-        memo.InstanceStream = stream;
-        memo.HasInstanceStream = true;
-        return this.PlaceHere(instance, plan, memo, stream, startBits, context);
+        return this.PlaceHere(instance, plan, memo, site.Stream, site.StartBits, context);
     }
 
     private ValueState ReadValueInstance(AttributeDefinition attribute, AttributePlan plan, out KsValue value, out KsError? error)
@@ -683,10 +800,15 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             if (plan.If is not null)
             {
                 var stopped = ElementReader.CheckCondition(plan.If, context, this.StartBits, out var holds);
-                if (stopped is not null)
+                if (stopped is { } notDecided)
                 {
-                    error = stopped.Error;
-                    return stopped.State == PlacementState.Incomplete ? ValueState.Incomplete : ValueState.Failed;
+                    error = notDecided.Error;
+                    return notDecided.State switch
+                    {
+                        PlacementState.Incomplete => ValueState.Incomplete,
+                        PlacementState.Pending => ValueState.Pending,
+                        _ => ValueState.Failed,
+                    };
                 }
 
                 if (!holds)
@@ -709,8 +831,10 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                     var published = memo.PublishValue(ValueMemo.Done(value));
                     value = published.Result;
                     return ValueState.Done;
-                case ExpressionStatus.Incomplete or ExpressionStatus.Pending:
+                case ExpressionStatus.Incomplete:
                     return ValueState.Incomplete;
+                case ExpressionStatus.Pending:
+                    return ValueState.Pending;
                 default:
                     if (ReferenceEquals(evaluation.Failure, Absence.Failure))
                     {

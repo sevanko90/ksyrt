@@ -23,6 +23,22 @@ internal abstract class BoundNode(KsType type, int offset, int length)
 
     public abstract KsEvaluation Evaluate(IExpressionRuntime runtime);
 
+    /// <summary>The nodes this one evaluates, for the analyses that look at an expression's shape; none for a leaf.</summary>
+    public virtual IEnumerable<BoundNode> Children => [];
+
+    /// <summary>This node and every node under it.</summary>
+    public IEnumerable<BoundNode> Descendants()
+    {
+        yield return this;
+        foreach (var child in this.Children)
+        {
+            foreach (var inner in child.Descendants())
+            {
+                yield return inner;
+            }
+        }
+    }
+
     /// <summary>Adds the slot of every bare name this node reads, in whatever scope the expression was checked in.</summary>
     public virtual void CollectNames(List<int> into)
     {
@@ -84,6 +100,8 @@ internal sealed class ConstantNode(KsType type, int offset, int length, KsValue 
 /// <summary>A bare name, read by its slot; <see cref="SizeSlot"/> is its <c>_sizeof</c>'s.</summary>
 internal sealed class NameNode(KsType type, int offset, int length, string name, int slot, int sizeSlot) : BoundNode(type, offset, length)
 {
+    public int Slot => slot;
+
     public override void CollectNames(List<int> into)
     {
         into.Add(slot);
@@ -97,6 +115,10 @@ internal sealed class NameNode(KsType type, int offset, int length, string name,
 /// <summary><c>target.member</c> of a user-type object, read by its slot.</summary>
 internal sealed class MemberNode(KsType type, int offset, int length, BoundNode target, string name, int slot, int sizeSlot) : BoundNode(type, offset, length)
 {
+    public int Slot => slot;
+
+    public override IEnumerable<BoundNode> Children => [this.Target];
+
     public override void CollectNames(List<int> into)
     {
         this.Target.CollectNames(into);
@@ -125,6 +147,8 @@ internal sealed class MemberNode(KsType type, int offset, int length, BoundNode 
 
 internal sealed class ArrayLiteralNode(KsType type, int offset, int length, BoundNode[] elements) : BoundNode(type, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => elements;
+
     public override void CollectNames(List<int> into)
     {
         foreach (var element in elements)
@@ -153,6 +177,8 @@ internal sealed class ArrayLiteralNode(KsType type, int offset, int length, Boun
 
 internal sealed class InterpolatedNode(int offset, int length, BoundNode[] parts) : BoundNode(KsType.String, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => parts;
+
     public override void CollectNames(List<int> into)
     {
         foreach (var part in parts)
@@ -206,6 +232,8 @@ internal enum UnaryKind
 
 internal sealed class UnaryNode(KsType type, int offset, int length, UnaryKind kind, BoundNode operand) : BoundNode(type, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => [operand];
+
     public override void CollectNames(List<int> into)
     {
         operand.CollectNames(into);
@@ -234,6 +262,14 @@ internal sealed class UnaryNode(KsType type, int offset, int length, UnaryKind k
 /// <summary>Arithmetic, shifts and bitwise operators over two integers, or arithmetic over two floats.</summary>
 internal sealed class ArithmeticNode(KsType type, int offset, int length, BinaryOperator op, BoundNode left, BoundNode right) : BoundNode(type, offset, length)
 {
+    public BinaryOperator Operator => op;
+
+    public BoundNode Left => left;
+
+    public BoundNode Right => right;
+
+    public override IEnumerable<BoundNode> Children => [left, right];
+
     public override void CollectNames(List<int> into)
     {
         left.CollectNames(into);
@@ -307,6 +343,8 @@ internal sealed class ArithmeticNode(KsType type, int offset, int length, Binary
 /// <summary><c>+</c> joining two strings, two byte arrays or two arrays: the result is new.</summary>
 internal sealed class ConcatenationNode(KsType type, int offset, int length, BoundNode left, BoundNode right) : BoundNode(type, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => [left, right];
+
     public override void CollectNames(List<int> into)
     {
         left.CollectNames(into);
@@ -397,6 +435,8 @@ internal enum ComparisonDomain
 
 internal sealed class ComparisonNode(int offset, int length, BinaryOperator op, ComparisonDomain domain, BoundNode left, BoundNode right) : BoundNode(KsType.Boolean, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => [left, right];
+
     public override void CollectNames(List<int> into)
     {
         left.CollectNames(into);
@@ -457,6 +497,8 @@ internal sealed class ComparisonNode(int offset, int length, BinaryOperator op, 
 /// <summary><c>and</c> and <c>or</c>, which evaluate their right operand only when it decides the result.</summary>
 internal sealed class LogicalNode(int offset, int length, bool isAnd, BoundNode left, BoundNode right) : BoundNode(KsType.Boolean, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => [left, right];
+
     public override void CollectNames(List<int> into)
     {
         left.CollectNames(into);
@@ -477,6 +519,8 @@ internal sealed class LogicalNode(int offset, int length, bool isAnd, BoundNode 
 
 internal sealed class ConditionalNode(KsType type, int offset, int length, BoundNode condition, BoundNode whenTrue, BoundNode whenFalse) : BoundNode(type, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => [condition, whenTrue, whenFalse];
+
     public override void CollectNames(List<int> into)
     {
         condition.CollectNames(into);
@@ -499,6 +543,12 @@ internal sealed class ConditionalNode(KsType type, int offset, int length, Bound
 /// <summary><c>target[index]</c> of a byte array (a byte, as an integer) or an array.</summary>
 internal sealed class SubscriptNode(KsType type, int offset, int length, BoundNode target, BoundNode index) : BoundNode(type, offset, length)
 {
+    public BoundNode Target => target;
+
+    public BoundNode Index => index;
+
+    public override IEnumerable<BoundNode> Children => [target, index];
+
     public override void CollectNames(List<int> into)
     {
         target.CollectNames(into);
@@ -572,6 +622,8 @@ internal enum BuiltInMethod
 
 internal sealed class MethodNode(KsType type, int offset, int length, BuiltInMethod method, BoundNode target, BoundNode? first = null, BoundNode? second = null, KsEncoding? encoding = null) : BoundNode(type, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => first is null ? [target] : second is null ? [target, first] : [target, first, second];
+
     public override void CollectNames(List<int> into)
     {
         target.CollectNames(into);
@@ -786,6 +838,8 @@ internal enum CastKind
 
 internal sealed class CastNode(KsType type, int offset, int length, CastKind kind, BoundNode operand) : BoundNode(type, offset, length)
 {
+    public override IEnumerable<BoundNode> Children => [operand];
+
     public override void CollectNames(List<int> into)
     {
         operand.CollectNames(into);

@@ -91,6 +91,12 @@ public partial struct KsStream
                 if (chunk.IsEmpty)
                     return this.NotArrived(out range);
 
+                if (!Budgets.KsBudget.TrySpendBytes(chunk.Length))
+                {
+                    range = default;
+                    return ReadStatus.Pending;
+                }
+
                 int found = chunk.IndexOf(terminator);
                 if (found >= 0)
                     return this.Terminated(scan + found, 1, include, consume, out range);
@@ -137,6 +143,12 @@ public partial struct KsStream
                 var chunk = this.input.GetContiguousSpan(scan, ChunkLength(limit - scan));
                 if (chunk.IsEmpty)
                     return this.NotArrived(out range);
+
+                if (!Budgets.KsBudget.TrySpendBytes(chunk.Length))
+                {
+                    range = default;
+                    return ReadStatus.Pending;
+                }
 
                 int whole = chunk.Length - chunk.Length % unit;
                 if (whole == 0)

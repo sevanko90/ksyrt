@@ -92,6 +92,9 @@ public sealed class KsExpression
         return found;
     }
 
+    /// <summary>Every node of the checked expression, for the analyses that look at its shape.</summary>
+    internal IEnumerable<BoundNode> Nodes() => this.root.Descendants();
+
     /// <summary>The expression's text and type, for debugging.</summary>
     public override string ToString() => $"{this.Text} : {this.ResultType}";
 }
