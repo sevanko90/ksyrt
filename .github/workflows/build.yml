@@ -194,4 +194,7 @@ jobs:
           if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" --generate-notes
           fi
+          # The binaries bundle third-party code whose licences ask for their text to travel with it.
+          cp THIRD-PARTY-NOTICES.txt servers/ksyrt-mcp-THIRD-PARTY-NOTICES.txt
+          cp Ksyrt.Mcp/Licenses/*.txt servers/
           gh release upload "${GITHUB_REF_NAME}" servers/* --clobber

@@ -85,7 +85,8 @@ Each component is under its own licence, which its package states:
   - YamlDotNet (the YAML parser every Ksyrt spec is read with): MIT, Copyright (c) Antoine Aubry
     and contributors. https://github.com/aaubry/YamlDotNet
   - The Model Context Protocol C# SDK (ModelContextProtocol and ModelContextProtocol.Core, the
-    protocol and the stdio server): Apache License 2.0, Copyright (c) Model Context Protocol a
-    Series of LF Projects, LLC. https://github.com/modelcontextprotocol/csharp-sdk
-    The licence's text is at https://www.apache.org/licenses/LICENSE-2.0. Ksyrt does not modify
-    the SDK.
+    protocol and the stdio server): Apache License 2.0, with contributions not yet relicensed
+    remaining under the MIT License, as its LICENSE file explains.
+    https://github.com/modelcontextprotocol/csharp-sdk
+    Its LICENSE and THIRD-PARTY-NOTICES.txt are copied unmodified in Ksyrt.Mcp/Licenses, and each
+    release ships them beside the binaries. Ksyrt does not modify the SDK.
