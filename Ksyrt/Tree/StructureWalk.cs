@@ -146,7 +146,7 @@ public sealed class StructureWalk
                 continue;
             }
 
-            if (plan.Element.Switch is null && plan.Element.Shape is { Kind: ShapeKind.User })
+            if (plan.Process is null && plan.Element.Switch is null && plan.Element.Shape is { Kind: ShapeKind.User })
             {
                 switch (owner.ReadAttribute(attribute, out var value, out _))
                 {

@@ -87,7 +87,7 @@ internal static class Locator
 
             isRoot = false;
             var kind = deepest.Kind;
-            if (kind is KsNodeKind.Scalar or KsNodeKind.String or KsNodeKind.Bytes || deepest.TryGetObject() is not { } inner)
+            if (kind is KsNodeKind.Scalar or KsNodeKind.String or KsNodeKind.Bytes || deepest.HasProcess || deepest.TryGetObject() is not { } inner)
             {
                 return new KsLocation(KsLocationStatus.Found, [.. nodes]);
             }

@@ -12,7 +12,11 @@ the Kaitai Struct C# runtime, rewritten to read spans of an IBinaryInput. The ex
 language's integer modulo (KaitaiStream.Mod: the remainder made non-negative, a divisor of zero
 or below refused) and byte-array ordering (KaitaiStream.ByteArrayCompare: unsigned bytes in
 order, then length) in Ksyrt/Expressions are ported from the same file, the comparison
-rewritten to read byte ranges of an input in place.
+rewritten to read byte ranges of an input in place. The built-in processors in Ksyrt/Processing
+- process_xor (ProcessXor, a one-byte key or a cycled byte array), process_rotate_left
+(ProcessRotateLeft, a byte rotated by an amount of bits) and process_zlib (ProcessZlib, an
+inflate of a zlib stream) - follow the same file, rewritten to decode a block at a time or to
+stream over a span.
 
 MIT License
 

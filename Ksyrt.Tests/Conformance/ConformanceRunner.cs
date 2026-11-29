@@ -40,7 +40,7 @@ public static class ConformanceRunner
             }
 
             var input = new MemoryInput(KstCase.ReadInput(kst.Data));
-            using var tree = spec.Open(input);
+            using var tree = spec.Open(input, new ReadOptions { Processors = SuiteProcessors.Registry });
             var result = kst.Exception is { } expected ? ExpectError(tree, id, expected) : CheckAsserts(tree, id, kst);
             return result.Passed ? result : Classify(tree, kst, result);
         }

@@ -27,6 +27,9 @@ public enum KsErrorKind
     /// <summary>A limit stopped the read: a type that contains itself without end, nesting too deep for the stack.</summary>
     Limit,
 
+    /// <summary>A processor could not decode the node's bytes: a corrupt zlib stream, a decoded size over the cap or the ratio guard, a host's processor that threw or is not registered.</summary>
+    Decoding,
+
     /// <summary>The tree was disposed.</summary>
     Disposed,
 }

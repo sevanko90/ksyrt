@@ -28,6 +28,7 @@ public class MemoPublicationTests
         "MemberMemo.child",
         "MemberMemo.value",
         "MemberMemo.site",
+        "MemberMemo.processed",
 
         // A scratch object's own state: reachable only from the one thread's walk that owns it
         // (KsObject.IsWalkScratch), moved between elements by ResetTo; never shared.
@@ -59,8 +60,9 @@ public class MemoPublicationTests
         // is only ever written with the values every thread computes), replaced with Volatile.Write and read with Volatile.Read.
         "KsArray.stepping",
 
-        // KsArray.children: the dictionary is made once by Interlocked.CompareExchange and is itself thread-safe.
+        // KsArray.children and KsArray.processed: the dictionary is made once by Interlocked.CompareExchange and is itself thread-safe.
         "KsArray.children",
+        "KsArray.processed",
 
         // KsArray.walking: [ThreadStatic], the walk this thread is in the middle of; and that walk's own
         // progress record, written only by that thread.

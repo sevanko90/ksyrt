@@ -4,6 +4,7 @@ using System.Globalization;
 using Ksyrt.Attributes;
 using Ksyrt.Budgets;
 using Ksyrt.Expressions;
+using Ksyrt.Processing;
 using Ksyrt.Repeats;
 using Ksyrt.Specs;
 using Ksyrt.Streams;
@@ -186,6 +187,52 @@ public readonly struct KsNode : IEquatable<KsNode>
             return plan.Repeat == RepeatKind.None ? null : RepeatAnalysis.AccessOf(plan);
         }
     }
+
+    /// <summary>
+    /// For a node whose range is counted in decoded bytes - one under an attribute with a
+    /// <c>process:</c>, or that attribute itself, whose contents are the decoded bytes - the
+    /// processed attribute they are decoded from; an invalid node (<see cref="IsValid"/> false) when
+    /// everything the node reports is of the tree's input. A host maps a range counted in decoded bytes
+    /// back to <c>DecodedFrom.Range</c>, the raw bytes the decoding was made from. The processed
+    /// attribute's own <see cref="Range"/> is that raw range, and <see cref="AsBytes"/> of a processed
+    /// bytes node, like its children's ranges, counts in its decoded bytes.
+    /// </summary>
+    public KsNode DecodedFrom
+    {
+        get
+        {
+            if (this.tree is null || this.tree.IsDisposed)
+            {
+                return default;
+            }
+
+            if (this.holder is UnresolvedChild waiting)
+            {
+                return waiting.TryResolve(out var resolved) ? resolved.DecodedFrom : default;
+            }
+
+            if (this.HasProcess)
+            {
+                return this;
+            }
+
+            var input = this.holder switch
+            {
+                KsObject owner => (owner.MemoOf(this.MemberOf(owner)).Site?.Stream ?? owner.Io).Input,
+                KsArray array => array.Io.Input,
+                _ => null,
+            };
+            return input is ProcessedInput processed ? processed.Source : default;
+        }
+    }
+
+    /// <summary>Whether the attribute this node is (or is an element of) has a <c>process:</c>.</summary>
+    internal bool HasProcess => this.holder switch
+    {
+        KsObject owner => this.MemberOf(owner).GetPlan().Process is not null,
+        KsArray array => array.Attribute.GetPlan().Process is not null,
+        _ => false,
+    };
 
     /// <summary>The attribute's <c>doc</c>, or the type's for the root; null when there is none.</summary>
     public string? Doc => this.holder switch
@@ -844,6 +891,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     private static bool NeedsValueCheck(AttributePlan plan, Placement placement)
         => plan.Valid is not null
            || plan.Element?.Contents is not null
+           || plan.Process is not null
            || placement.Shape?.Kind is ShapeKind.Integer or ShapeKind.Float or ShapeKind.Bits;
 
     private void Settle(ValueState state, ref KsNodeStatus status)

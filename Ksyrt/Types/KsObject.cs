@@ -419,7 +419,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
     /// <summary>
     /// The path of this object when it is on the tree's kept spine - the root, or the object of a
     /// non-repeated <c>seq</c> attribute of one that is - which is what an index snapshot keys by;
-    /// null for anything else (an element, an instance, a scratch object).
+    /// null for anything else (an element, an instance, a processed attribute's object - its offsets count in decoded bytes - or a scratch object).
     /// </summary>
     public string? KeptPath
     {
@@ -435,7 +435,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 return this.Parent is null && ReferenceEquals(this, this.Tree.RootObject) ? string.Empty : null;
             }
 
-            return this.Member.IsInstance || this.Container.KeptPath is not { } above ? null : above + "/" + this.Member.Name;
+            return this.Member.IsInstance || this.Member.GetPlan().Process is not null || this.Container.KeptPath is not { } above ? null : above + "/" + this.Member.Name;
         }
     }
 
