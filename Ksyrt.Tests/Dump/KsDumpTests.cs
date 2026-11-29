@@ -196,6 +196,17 @@ public class KsDumpTests
     }
 
     [Fact]
+    public void ARepeatThatFailsPartWay_EndsWithItsErrorOnce()
+    {
+        const string Ksy = "meta: {id: t, endian: be}\nseq:\n  - {id: n, type: u1}\n  - {id: items, type: u2, repeat: expr, repeat-expr: n}\n";
+
+        var dumped = Dump(Ksy, [200, 0, 1, 0, 2, 7]);
+
+        Assert.Equal(1, dumped.Split("EndOfStreamError").Length - 1);
+        Assert.StartsWith("""{"n":200,"items":[1,2,"<error> EndOfStreamError""", dumped);
+    }
+
+    [Fact]
     public void ABudgetedDumpOfTheWholeTree_NeverThrows_EvenWithNoBudgetAtAll()
     {
         const string Ksy = "meta: {id: t}\nseq:\n  - {id: n, type: u1}\n  - {id: items, type: u1, repeat: expr, repeat-expr: n}\n";

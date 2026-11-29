@@ -39,22 +39,24 @@ public static class KsDump
         WriteNode(node, writer, options ?? new KsDumpOptions());
     }
 
-    private static void WriteNode(KsNode node, Utf8JsonWriter writer, KsDumpOptions options)
+    /// <summary>Writes the node, and says what its status was: a failed element ends an array's walk, which the array must know.</summary>
+    private static KsNodeStatus WriteNode(KsNode node, Utf8JsonWriter writer, KsDumpOptions options)
     {
-        switch (node.Status)
+        var status = node.Status;
+        switch (status)
         {
             case KsNodeStatus.Absent:
                 writer.WriteNullValue();
-                return;
+                return status;
             case KsNodeStatus.Failed:
                 WriteError(node.Error, writer, options);
-                return;
+                return status;
             case KsNodeStatus.Incomplete:
                 writer.WriteStringValue(options.IncompleteMarker);
-                return;
+                return status;
             case KsNodeStatus.Pending:
                 writer.WriteStringValue(options.PendingMarker);
-                return;
+                return status;
         }
 
         switch (node.Kind)
@@ -69,6 +71,8 @@ public static class KsDump
                 WriteValue(node, writer, options);
                 break;
         }
+
+        return status;
     }
 
     private static void WriteObject(KsNode node, Utf8JsonWriter writer, KsDumpOptions options)
@@ -87,16 +91,17 @@ public static class KsDump
     {
         writer.WriteStartArray();
         long written = 0;
+        var failed = false;
         foreach (var element in node.Children)
         {
-            WriteNode(element, writer, options);
+            failed = WriteNode(element, writer, options) == KsNodeStatus.Failed;
             written++;
         }
 
-        // The enumeration ends where an element cannot be found now. Unless that is the end of the array,
-        // the first element not found says why - it is pending, incomplete, or it failed - and is written
-        // as the marker or the error that says so.
-        if (!node.TryGetCount(out var count) || written < count)
+        // The enumeration ends where an element cannot be found now: after a failed element, which is the last it gives,
+        // or before the first it cannot find. Unless that is the end of the array, that element says why - it is pending
+        // or incomplete - and is written as the marker that says so.
+        if (!failed && (!node.TryGetCount(out var count) || written < count))
         {
             WriteNode(node[written], writer, options);
         }
