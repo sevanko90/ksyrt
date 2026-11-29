@@ -14,7 +14,8 @@ namespace Ksyrt.Tests.Tree;
 /// </summary>
 public class RobustnessTests
 {
-    private const int Variants = 64;
+    /// <summary>How many of each damage a sample gets: 64, or what <c>KSYRT_ROBUSTNESS_VARIANTS</c> says, for a longer hunt by hand (the seeds are fixed, so more variants only add to the 64).</summary>
+    private static readonly int Variants = int.TryParse(Environment.GetEnvironmentVariable("KSYRT_ROBUSTNESS_VARIANTS"), out var wanted) && wanted > 0 ? wanted : 64;
 
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
 
