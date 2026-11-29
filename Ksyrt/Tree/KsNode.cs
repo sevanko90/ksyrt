@@ -142,6 +142,24 @@ public readonly struct KsNode : IEquatable<KsNode>
         }
     }
 
+    /// <summary>
+    /// How the elements of an array node are found, from the spec alone (reads nothing); null for a
+    /// node that is not an array. See <see cref="KsRepeatAnalysis.AnalyseRepeats"/> for the whole spec.
+    /// </summary>
+    public RepeatAccess? RepeatAccess
+    {
+        get
+        {
+            if (this.tree is null || this.holder is not KsObject owner)
+            {
+                return null;
+            }
+
+            var plan = this.MemberOf(owner).GetPlan();
+            return plan.Repeat == RepeatKind.None ? null : RepeatAnalysis.AccessOf(plan);
+        }
+    }
+
     /// <summary>The attribute's <c>doc</c>, or the type's for the root; null when there is none.</summary>
     public string? Doc => this.holder switch
     {
