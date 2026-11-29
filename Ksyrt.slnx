@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="Ksyrt.Mcp.Tests/Ksyrt.Mcp.Tests.csproj" />
+  <Project Path="Ksyrt.Mcp/Ksyrt.Mcp.csproj" />
   <Project Path="Ksyrt.Tests/Ksyrt.Tests.csproj" />
   <Project Path="Ksyrt/Ksyrt.csproj" />
 </Solution>
