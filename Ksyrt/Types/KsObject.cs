@@ -212,8 +212,13 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 }
                 else
                 {
+                    if (!KsBudget.TrySpendStep())
+                    {
+                        return Placement.Deferred;
+                    }
+
                     placed = this.PlaceAttribute(attribute, current, this.io, previous?.EndBits ?? this.StartBits);
-                    if (placed.State == PlacementState.Incomplete || IsTransient(placed.Error))
+                    if (!placed.CanBeKept)
                     {
                         return placed;
                     }
@@ -244,7 +249,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             var previous = this.PlaceSeq(index - 1);
             switch (previous.State)
             {
-                case PlacementState.Incomplete:
+                case PlacementState.Incomplete or PlacementState.Pending:
                     return previous;
                 case PlacementState.Failed:
                     return Placement.Failed(previous.EndBits, KsError.Blocked(this.Definition.Seq[index].Name, previous.Error!));
@@ -324,7 +329,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                     : Placement.Absent(this.StartBits));
             }
 
-            return placed.State == PlacementState.Incomplete || IsTransient(placed.Error) ? placed : memo.PublishPlacement(placed);
+            return placed.CanBeKept ? memo.PublishPlacement(placed) : placed;
         }
         finally
         {
@@ -366,6 +371,8 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         {
             case PlacementState.Incomplete:
                 return ValueState.Incomplete;
+            case PlacementState.Pending:
+                return ValueState.Pending;
             case PlacementState.Failed:
                 if (plan.Repeat != RepeatKind.None || !ElementReader.IsPartiallyReadable(plan.Element!, placement))
                 {
@@ -437,6 +444,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             {
                 ValueState.Done => KsEvaluation.Done(KsValue.FromBoolean(little)),
                 ValueState.Incomplete => KsEvaluation.Incomplete,
+                ValueState.Pending => KsEvaluation.Pending,
                 _ => KsEvaluation.Failed("The byte order could not be decided."),
             };
         }
@@ -508,9 +516,9 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         var on = context.Evaluate(plan.On);
         if (!on.IsDone)
         {
-            if (on.Status == ExpressionStatus.Incomplete)
+            if (on.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending)
             {
-                return ValueState.Incomplete;
+                return on.Status == ExpressionStatus.Pending ? ValueState.Pending : ValueState.Incomplete;
             }
 
             error = KsObject.ErrorOf(on, "The byte-order switch could not be evaluated.");
@@ -523,9 +531,9 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
             var key = context.Evaluate(plan.Keys[i]);
             if (!key.IsDone)
             {
-                if (key.Status == ExpressionStatus.Incomplete)
+                if (key.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending)
                 {
-                    return ValueState.Incomplete;
+                    return key.Status == ExpressionStatus.Pending ? ValueState.Pending : ValueState.Incomplete;
                 }
 
                 error = KsObject.ErrorOf(key, "A byte-order case could not be evaluated.");
@@ -571,6 +579,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         ValueState.Done => KsEvaluation.Done(value),
         ValueState.Absent => Absence.Evaluation,
         ValueState.Incomplete => KsEvaluation.Incomplete,
+        ValueState.Pending => KsEvaluation.Pending,
         _ => error?.Kind == KsErrorKind.Limit ? KsEvaluation.Failed(LimitFailure) : KsEvaluation.Failed(error?.Message ?? "The value could not be read."),
     };
 
@@ -600,6 +609,7 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
         PlacementState.Placed => KsEvaluation.Done(KsValue.FromInt64(placement.EndByte - placement.StartByte)),
         PlacementState.Absent => KsEvaluation.Done(KsValue.FromInt64(0)),
         PlacementState.Incomplete => KsEvaluation.Incomplete,
+        PlacementState.Pending => KsEvaluation.Pending,
         _ => KsEvaluation.Failed(placement.Error?.Message ?? "The attribute could not be placed."),
     };
 
@@ -684,8 +694,8 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 var evaluation = context.Evaluate(plan.Stream);
                 if (!evaluation.IsDone)
                 {
-                    return evaluation.Status == ExpressionStatus.Incomplete
-                        ? Placement.NotArrived
+                    return evaluation.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending
+                        ? Placement.Waiting(evaluation.Status)
                         : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'io' could not be evaluated."));
                 }
 
@@ -703,8 +713,8 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 var evaluation = context.Evaluate(position);
                 if (!evaluation.IsDone)
                 {
-                    return evaluation.Status == ExpressionStatus.Incomplete
-                        ? Placement.NotArrived
+                    return evaluation.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending
+                        ? Placement.Waiting(evaluation.Status)
                         : Placement.Failed(this.StartBits, KsObject.ErrorOf(evaluation, "The 'pos' could not be evaluated."));
                 }
 
@@ -754,7 +764,12 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                 if (stopped is { } notDecided)
                 {
                     error = notDecided.Error;
-                    return notDecided.State == PlacementState.Incomplete ? ValueState.Incomplete : ValueState.Failed;
+                    return notDecided.State switch
+                    {
+                        PlacementState.Incomplete => ValueState.Incomplete,
+                        PlacementState.Pending => ValueState.Pending,
+                        _ => ValueState.Failed,
+                    };
                 }
 
                 if (!holds)
@@ -777,8 +792,10 @@ internal sealed class KsObject : IExpressionObject, IExpressionRuntime
                     var published = memo.PublishValue(ValueMemo.Done(value));
                     value = published.Result;
                     return ValueState.Done;
-                case ExpressionStatus.Incomplete or ExpressionStatus.Pending:
+                case ExpressionStatus.Incomplete:
                     return ValueState.Incomplete;
+                case ExpressionStatus.Pending:
+                    return ValueState.Pending;
                 default:
                     if (ReferenceEquals(evaluation.Failure, Absence.Failure))
                     {

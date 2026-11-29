@@ -23,6 +23,9 @@ internal enum ArrayStatus : byte
 
     /// <summary>It needs bytes that have not arrived yet.</summary>
     Incomplete,
+
+    /// <summary>It needs more work than the budget allows. Progress made is kept; asking again carries on.</summary>
+    Pending,
 }
 
 /// <summary>
@@ -62,6 +65,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     private CountMemo? count;
     private Walk? walk;
     private Block[] recent = [];
+    private Block? stepping;
     private PlacementBox? whole;
 
     public KsArray(KsObject owner, AttributeDefinition attribute, AttributePlan plan, KsStream io, long startBits)
@@ -124,6 +128,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         {
             ArrayStatus.Done => KsEvaluation.Done(KsValue.FromInt64(number)),
             ArrayStatus.Incomplete => KsEvaluation.Incomplete,
+            ArrayStatus.Pending => KsEvaluation.Pending,
             _ => KsEvaluation.Failed(error?.Message ?? "The array could not be walked."),
         };
     }
@@ -146,9 +151,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         if (plan.Repeat == RepeatKind.Count)
         {
             var known = this.EvaluateCount();
-            if (known is null)
+            if (!known.IsFinal)
             {
-                return ArrayStatus.Incomplete;
+                return known.Unfinished;
             }
 
             number = known.Number;
@@ -157,9 +162,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         }
 
         var status = this.Advance(long.MaxValue, long.MaxValue, out var snapshot);
-        if (status == ArrayStatus.Incomplete || snapshot.End == WalkEnd.Open)
+        if (status != ArrayStatus.Done || snapshot.End == WalkEnd.Open)
         {
-            return ArrayStatus.Incomplete;
+            return status == ArrayStatus.Done ? ArrayStatus.Incomplete : status;
         }
 
         number = snapshot.Count;
@@ -183,9 +188,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         else
         {
             var status = this.Advance(long.MaxValue, long.MaxValue, out var snapshot);
-            if (status == ArrayStatus.Incomplete || snapshot.End == WalkEnd.Open)
+            if (status != ArrayStatus.Done || snapshot.End == WalkEnd.Open)
             {
-                return Placement.NotArrived;
+                return status == ArrayStatus.Pending ? Placement.Deferred : Placement.NotArrived;
             }
 
             made = snapshot.End == WalkEnd.Complete
@@ -193,7 +198,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 : Placement.Failed(this.startBits, snapshot.Error!);
         }
 
-        if (made.State == PlacementState.Incomplete)
+        if (!made.CanBeKept)
         {
             return made;
         }
@@ -210,9 +215,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         if (this.isArithmetic)
         {
             var known = this.EvaluateCount();
-            if (known is null)
+            if (!known.IsFinal)
             {
-                return ArrayStatus.Incomplete;
+                return known.Unfinished;
             }
 
             if (known.Error is not null)
@@ -239,9 +244,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                     return found;
                 }
             }
-            else if (status == ArrayStatus.Incomplete)
+            else if (status is ArrayStatus.Incomplete or ArrayStatus.Pending)
             {
-                return ArrayStatus.Incomplete;
+                return status;
             }
             else if (snapshot.End == WalkEnd.Failed && index == snapshot.Count)
             {
@@ -265,6 +270,8 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         {
             case PlacementState.Incomplete:
                 return ArrayStatus.Incomplete;
+            case PlacementState.Pending:
+                return ArrayStatus.Pending;
             case PlacementState.Failed:
                 error = placement.Error;
                 return ArrayStatus.Failed;
@@ -287,6 +294,8 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         {
             case ArrayStatus.Incomplete:
                 return ValueState.Incomplete;
+            case ArrayStatus.Pending:
+                return ValueState.Pending;
             case ArrayStatus.Failed:
                 if (!ElementReader.IsPartiallyReadable(this.element, placement))
                 {
@@ -316,7 +325,7 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         return keepsBitPosition ? this.startBits : ElementReader.AlignUp(this.startBits);
     }
 
-    private CountMemo? EvaluateCount()
+    private CountMemo EvaluateCount()
     {
         if (Volatile.Read(ref this.count) is { } known)
         {
@@ -333,8 +342,10 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                     ? new CountMemo(number, null)
                     : new CountMemo(0, KsError.Expression($"The 'repeat-expr' ({evaluation.Result}) is not a count."));
                 break;
-            case ExpressionStatus.Incomplete or ExpressionStatus.Pending:
-                return null;
+            case ExpressionStatus.Incomplete:
+                return CountMemo.NotArrived;
+            case ExpressionStatus.Pending:
+                return CountMemo.Deferred;
             default:
                 made = new CountMemo(0, KsObject.ErrorOf(evaluation, "The 'repeat-expr' could not be evaluated."));
                 break;
@@ -346,9 +357,9 @@ internal sealed class KsArray : IExpressionArray, IChildCache
     private Placement PlaceArithmetic()
     {
         var known = this.EvaluateCount();
-        if (known is null)
+        if (!known.IsFinal)
         {
-            return Placement.NotArrived;
+            return known.Unfinished == ArrayStatus.Pending ? Placement.Deferred : Placement.NotArrived;
         }
 
         if (known.Error is not null)
@@ -449,15 +460,16 @@ internal sealed class KsArray : IExpressionArray, IChildCache
         var end = WalkEnd.Open;
         KsError? failure = null;
         var stoppedForBytes = false;
+        var stoppedForBudget = false;
         var failedInside = false;
 
         long total = long.MaxValue;
         if (this.plan.Repeat == RepeatKind.Count)
         {
             var known = this.EvaluateCount();
-            if (known is null)
+            if (!known.IsFinal)
             {
-                return ArrayStatus.Incomplete;
+                return known.Unfinished;
             }
 
             if (known.Error is not null)
@@ -484,6 +496,12 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 break;
             }
 
+            if (!KsBudget.TrySpendStep())
+            {
+                stoppedForBudget = true;
+                break;
+            }
+
             if (this.plan.Repeat == RepeatKind.ToEnd)
             {
                 var stream = this.owner.StreamAt(this.io, start);
@@ -502,9 +520,10 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             }
 
             var placement = ElementReader.Place(this.owner, this.plan, this.element, this.io, start, context, walkChildren, reached);
-            if (placement.State == PlacementState.Incomplete)
+            if (placement.State is PlacementState.Incomplete or PlacementState.Pending)
             {
-                stoppedForBytes = true;
+                stoppedForBytes = placement.State == PlacementState.Incomplete;
+                stoppedForBudget = placement.State == PlacementState.Pending;
                 break;
             }
 
@@ -527,9 +546,10 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             if (this.plan.Repeat == RepeatKind.Until)
             {
                 var read = ElementReader.ReadValidated(this.owner, this.plan, this.element, this.io, placement, context, walkChildren, reached, out var value, out var readError);
-                if (read == ValueState.Incomplete)
+                if (read is ValueState.Incomplete or ValueState.Pending)
                 {
-                    stoppedForBytes = true;
+                    stoppedForBytes = read == ValueState.Incomplete;
+                    stoppedForBudget = read == ValueState.Pending;
                     break;
                 }
 
@@ -546,7 +566,8 @@ internal sealed class KsArray : IExpressionArray, IChildCache
                 context.Current = null;
                 if (condition.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending)
                 {
-                    stoppedForBytes = true;
+                    stoppedForBytes = condition.Status == ExpressionStatus.Incomplete;
+                    stoppedForBudget = condition.Status == ExpressionStatus.Pending;
                     break;
                 }
 
@@ -593,7 +614,12 @@ internal sealed class KsArray : IExpressionArray, IChildCache
 
         var reachedWalk = new Walk(checkpoints, reached, next, tail, end, failure, failedInside);
         snapshot = end == WalkEnd.Failed && KsObject.IsTransient(failure) ? reachedWalk : this.Publish(reachedWalk);
-        return stoppedForBytes && snapshot.End == WalkEnd.Open ? ArrayStatus.Incomplete : ArrayStatus.Done;
+        if (snapshot.End != WalkEnd.Open)
+        {
+            return ArrayStatus.Done;
+        }
+
+        return stoppedForBudget ? ArrayStatus.Pending : stoppedForBytes ? ArrayStatus.Incomplete : ArrayStatus.Done;
     }
 
     /// <summary>Where element <paramref name="index"/>, which the walk <paramref name="walked"/> has reached, starts: from the block it is in, or one stepped through for it.</summary>
@@ -616,6 +642,12 @@ internal sealed class KsArray : IExpressionArray, IChildCache
             }
         }
 
+        if (Volatile.Read(ref this.stepping) is { } partial && partial.Index == wanted && (index & (BlockSize - 1)) <= partial.Filled)
+        {
+            start = partial.Starts[index & (BlockSize - 1)];
+            return ArrayStatus.Done;
+        }
+
         var stepped = this.StepBlock(walked, wanted, out var made);
         start = stepped == ArrayStatus.Done ? made![index & (BlockSize - 1)] : 0;
         return stepped;
@@ -623,7 +655,8 @@ internal sealed class KsArray : IExpressionArray, IChildCache
 
     /// <summary>
     /// Places the elements of block <paramref name="blockIndex"/> one after the other from its
-    /// checkpoint, keeping where each starts as a recent block.
+    /// checkpoint, keeping where each starts as a recent block. Under a budget that runs out part
+    /// way, the starts found so far are kept (<see cref="stepping"/>) and the next call carries on from them.
     /// </summary>
     private ArrayStatus StepBlock(Walk walked, long blockIndex, out long[]? starts)
     {
@@ -635,28 +668,54 @@ internal sealed class KsArray : IExpressionArray, IChildCache
 
         try
         {
-            var made = new long[BlockSize + 1];
-            var at = walked.Checkpoints[blockIndex];
+            var partial = Volatile.Read(ref this.stepping);
+            var made = partial is not null && partial.Index == blockIndex ? partial.Starts : new long[BlockSize + 1];
+            var done = partial is not null && partial.Index == blockIndex ? partial.Filled : 0;
+            if (done == 0)
+            {
+                made[0] = walked.Checkpoints[blockIndex];
+            }
+
+            var at = made[done];
             var context = new EvaluationContext(this.owner, at);
             var stepChildren = new TransientChildren(this.Attribute);
             var first = blockIndex << 10;
-            for (var j = 0; j < BlockSize; j++)
+            var result = ArrayStatus.Done;
+            for (var j = done; j < BlockSize; j++)
             {
-                made[j] = at;
+                if (!KsBudget.TrySpendStep())
+                {
+                    result = ArrayStatus.Pending;
+                    break;
+                }
+
                 context.CursorBits = at;
                 context.Index = first + j;
                 context.Current = null;
                 var placement = ElementReader.Place(this.owner, this.plan, this.element, this.io, at, context, stepChildren, first + j);
+                if (placement.State is PlacementState.Incomplete or PlacementState.Pending)
+                {
+                    result = placement.State == PlacementState.Incomplete ? ArrayStatus.Incomplete : ArrayStatus.Pending;
+                    break;
+                }
+
                 if (placement.State != PlacementState.Placed && placement.State != PlacementState.Absent)
                 {
-                    return placement.State == PlacementState.Incomplete ? ArrayStatus.Incomplete : ArrayStatus.Failed;
+                    return ArrayStatus.Failed;
                 }
 
                 at = placement.EndBits;
+                made[j + 1] = at;
+                done = j + 1;
             }
 
-            made[BlockSize] = at;
-            this.Remember(new Block(blockIndex, made));
+            if (result != ArrayStatus.Done)
+            {
+                Volatile.Write(ref this.stepping, new Block(blockIndex, made, done));
+                return result;
+            }
+
+            this.Remember(new Block(blockIndex, made, BlockSize));
             starts = made;
             return ArrayStatus.Done;
         }
@@ -724,17 +783,31 @@ internal sealed class KsArray : IExpressionArray, IChildCache
 
     private sealed class CountMemo(long number, KsError? error)
     {
+        /// <summary>What a count that has not arrived is: never kept.</summary>
+        public static readonly CountMemo NotArrived = new(0, null) { Unfinished = ArrayStatus.Incomplete };
+
+        /// <summary>What a count the budget did not reach is: never kept.</summary>
+        public static readonly CountMemo Deferred = new(0, null) { Unfinished = ArrayStatus.Pending };
+
         public long Number { get; } = number;
 
         public KsError? Error { get; } = error;
+
+        /// <summary>Why there is no answer yet, for the two that are not final; <see cref="ArrayStatus.Done"/> for a final one.</summary>
+        public ArrayStatus Unfinished { get; private init; } = ArrayStatus.Done;
+
+        public bool IsFinal => this.Unfinished == ArrayStatus.Done;
     }
 
     /// <summary>The starts of the <see cref="BlockSize"/> elements of one block, and where the next block starts.</summary>
-    private sealed class Block(long index, long[] starts)
+    private sealed class Block(long index, long[] starts, int filled = BlockSize)
     {
         public long Index { get; } = index;
 
         public long[] Starts { get; } = starts;
+
+        /// <summary>How many elements of the block have their start in <see cref="Starts"/> and are followed by the next one's: all of them for a finished block.</summary>
+        public int Filled { get; } = filled;
     }
 
     /// <summary>

@@ -52,7 +52,7 @@ internal static class ElementReader
                 holds = evaluation.Result.AsBoolean();
                 return null;
             case ExpressionStatus.Incomplete or ExpressionStatus.Pending:
-                return Placement.NotArrived;
+                return Placement.Waiting(evaluation.Status);
             default:
                 return Placement.Failed(atBits, KsObject.ErrorOf(evaluation, "The 'if' could not be evaluated."));
         }
@@ -143,7 +143,13 @@ internal static class ElementReader
 
         if (plan.Valid is { } valid)
         {
-            return Validate(plan, valid, value, context!, out error) ? ValueState.Done : ValueState.Failed;
+            var checkedState = Validate(plan, valid, value, context!, out error);
+            if (checkedState != ValueState.Done)
+            {
+                value = default;
+            }
+
+            return checkedState;
         }
 
         return ValueState.Done;
@@ -174,7 +180,12 @@ internal static class ElementReader
                 if (child is null)
                 {
                     error = stopped?.Error;
-                    return stopped?.State == PlacementState.Incomplete ? ValueState.Incomplete : ValueState.Failed;
+                    return stopped?.State switch
+                    {
+                        PlacementState.Incomplete => ValueState.Incomplete,
+                        PlacementState.Pending => ValueState.Pending,
+                        _ => ValueState.Failed,
+                    };
                 }
 
                 value = KsValue.FromObject(child);
@@ -223,7 +234,7 @@ internal static class ElementReader
 
     private static Placement StopFor(KsEvaluation evaluation, long atBits, string fallback)
         => evaluation.Status is ExpressionStatus.Incomplete or ExpressionStatus.Pending
-            ? Placement.NotArrived
+            ? Placement.Waiting(evaluation.Status)
             : Placement.Failed(atBits, KsObject.ErrorOf(evaluation, fallback));
 
     /// <summary>Null when the bytes are there; otherwise the placement to give: not arrived, or the end of stream.</summary>
@@ -296,6 +307,7 @@ internal static class ElementReader
         {
             ReadStatus.Done => Placement.Placed(aligned, stream.Offset * 8, range.Length, shape),
             ReadStatus.Incomplete => Placement.NotArrived,
+            ReadStatus.Pending => Placement.Deferred,
             _ => Placement.Failed(aligned, KsError.EndOfStream("the terminator was not found before the end of the stream")),
         };
     }
@@ -320,6 +332,7 @@ internal static class ElementReader
         {
             ReadStatus.Done => Placement.Placed(aligned, range.End * 8, range.Length, shape),
             ReadStatus.Incomplete => Placement.NotArrived,
+            ReadStatus.Pending => Placement.Deferred,
             _ => Placement.Failed(aligned, KsError.EndOfStream("the stream ends before the position the attribute starts at")),
         };
     }
@@ -370,6 +383,7 @@ internal static class ElementReader
         return end.State switch
         {
             PlacementState.Incomplete => Placement.NotArrived,
+            PlacementState.Pending => Placement.Deferred,
             PlacementState.Failed => Placement.FailedWithin(startBits, end.Error!),
             _ => Placement.Placed(startBits, end.EndBits, -1, shape),
         };
@@ -549,6 +563,9 @@ internal static class ElementReader
             case ReadStatus.Incomplete:
                 value = default;
                 return ValueState.Incomplete;
+            case ReadStatus.Pending:
+                value = default;
+                return ValueState.Pending;
             default:
                 value = default;
                 error = EndOfStream(io, placement.StartByte, placement.EndByte - placement.StartByte);
@@ -581,6 +598,11 @@ internal static class ElementReader
         {
             error = KsError.Expression("The string is longer than a string can be.");
             return ValueState.Failed;
+        }
+
+        if (!KsBudget.TrySpendBytes(length))
+        {
+            return ValueState.Pending;
         }
 
         value = KsValue.FromString(element.Encoding.Decode(input, range));
@@ -711,7 +733,7 @@ internal static class ElementReader
         }
     }
 
-    private static bool Validate(AttributePlan plan, ValidationPlan valid, KsValue value, EvaluationContext context, out KsError? error)
+    private static ValueState Validate(AttributePlan plan, ValidationPlan valid, KsValue value, EvaluationContext context, out KsError? error)
     {
         error = null;
         var before = context.Current;
@@ -726,7 +748,7 @@ internal static class ElementReader
                     if (!known)
                     {
                         error = ValidationPlan.Failure(check.Kind, plan.ElementType.ToString(), $"{value} is not in the enum.");
-                        return false;
+                        return ValueState.Failed;
                     }
 
                     continue;
@@ -735,18 +757,29 @@ internal static class ElementReader
                 var evaluation = context.Evaluate(check.Holds!);
                 if (!evaluation.IsDone)
                 {
+                    // Not yet is not a failure: the check is asked again when the bytes or the budget are there.
+                    if (evaluation.Status == ExpressionStatus.Incomplete)
+                    {
+                        return ValueState.Incomplete;
+                    }
+
+                    if (evaluation.Status == ExpressionStatus.Pending)
+                    {
+                        return ValueState.Pending;
+                    }
+
                     error = KsObject.ErrorOf(evaluation, "A 'valid' check could not be evaluated.");
-                    return false;
+                    return ValueState.Failed;
                 }
 
                 if (!evaluation.Result.AsBoolean())
                 {
                     error = ValidationPlan.Failure(check.Kind, plan.ElementType.ToString(), $"{value} fails the check.");
-                    return false;
+                    return ValueState.Failed;
                 }
             }
 
-            return true;
+            return ValueState.Done;
         }
         finally
         {

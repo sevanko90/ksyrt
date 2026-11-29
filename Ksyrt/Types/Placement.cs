@@ -1,5 +1,6 @@
 using Ksyrt.Attributes;
 using Ksyrt.Budgets;
+using Ksyrt.Expressions;
 
 namespace Ksyrt.Types;
 
@@ -17,6 +18,9 @@ internal enum PlacementState : byte
 
     /// <summary>It needs bytes that have not arrived yet. Never kept: asking again after the input grows may give another answer.</summary>
     Incomplete,
+
+    /// <summary>It needs more work than the budget the caller is working under allows. Never kept: asking again with a refilled budget, or after a settle, gives the answer.</summary>
+    Pending,
 }
 
 /// <summary>
@@ -30,6 +34,9 @@ internal readonly struct Placement
 {
     /// <summary>What placing it gave. Only <see cref="PlacementState.Incomplete"/> is not final.</summary>
     public static readonly Placement NotArrived = new(PlacementState.Incomplete, 0, 0, -1, null, null);
+
+    /// <summary>What placing it gave when the budget ran out. Never kept.</summary>
+    public static readonly Placement Deferred = new(PlacementState.Pending, 0, 0, -1, null, null);
 
     private readonly object? detail;
 
@@ -73,6 +80,17 @@ internal readonly struct Placement
     /// <summary>Why it failed, for <see cref="PlacementState.Failed"/>.</summary>
     public KsError? Error => this.detail as KsError;
 
+    /// <summary>
+    /// Whether this is a final answer, to be published in a memo: not <see cref="PlacementState.Incomplete"/>
+    /// or <see cref="PlacementState.Pending"/>, and not a failure the nesting limit caused, which
+    /// depends on how deep the read happened to start rather than on the bytes.
+    /// </summary>
+    public bool CanBeKept => this.State is PlacementState.Placed or PlacementState.Absent
+        || (this.State == PlacementState.Failed && !KsObject.IsTransient(this.Error));
+
+    /// <summary>The placement an expression that is not yet answered stands for: not arrived for an incomplete one, deferred for a pending one.</summary>
+    public static Placement Waiting(ExpressionStatus status) => status == ExpressionStatus.Pending ? Deferred : NotArrived;
+
     /// <summary>Where it starts, in bytes: the byte holding its first bit.</summary>
     public long StartByte => this.StartBits >> 3;
 
@@ -107,4 +125,7 @@ internal enum ValueState : byte
 
     /// <summary>The value needs bytes that have not arrived yet.</summary>
     Incomplete,
+
+    /// <summary>The value needs more work than the budget allows; never kept.</summary>
+    Pending,
 }

@@ -38,6 +38,12 @@ public enum KsNodeStatus
 
     /// <summary>It needs bytes that have not arrived yet: not an error. Ask again when the input grows.</summary>
     Incomplete,
+
+    /// <summary>
+    /// Finding out needs more work than the node's <see cref="KsBudget"/> allowed: not an error.
+    /// What was done is kept, so ask again after <see cref="KsBudget.Refill"/> or a settle.
+    /// </summary>
+    Pending,
 }
 
 /// <summary>

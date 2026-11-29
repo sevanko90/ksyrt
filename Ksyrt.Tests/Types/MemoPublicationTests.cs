@@ -55,6 +55,10 @@ public class MemoPublicationTests
         // KsArray.recent: an immutable array of immutable blocks, replaced by Interlocked.CompareExchange, read with Volatile.Read.
         "KsArray.recent",
 
+        // KsArray.stepping: an immutable record of how far a block was stepped through under a budget (its array
+        // is only ever written with the values every thread computes), replaced with Volatile.Write and read with Volatile.Read.
+        "KsArray.stepping",
+
         // KsArray.children: the dictionary is made once by Interlocked.CompareExchange and is itself thread-safe.
         "KsArray.children",
 

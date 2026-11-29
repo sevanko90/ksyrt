@@ -106,6 +106,8 @@ internal sealed class EvaluationContext(KsObject self, long cursorBits) : IExpre
                         break;
                     case PlacementState.Incomplete:
                         return KsEvaluation.Incomplete;
+                    case PlacementState.Pending:
+                        return KsEvaluation.Pending;
                     default:
                         return KsEvaluation.Failed(reached.Error?.Message ?? "The sequence could not be placed.");
                 }

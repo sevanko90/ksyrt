@@ -29,12 +29,28 @@ public readonly struct KsNode : IEquatable<KsNode>
     private readonly KsTree? tree;
     private readonly object? holder;
     private readonly long position;
+    private readonly KsBudget? budget;
 
-    internal KsNode(KsTree tree, object holder, long position)
+    internal KsNode(KsTree tree, object holder, long position, KsBudget? budget = null)
     {
         this.tree = tree;
         this.holder = holder;
         this.position = position;
+        this.budget = budget;
+    }
+
+    /// <summary>
+    /// This node, with every query through it and through every node reached from it - child,
+    /// element, <c>Locate</c> path - metered by <paramref name="budget"/>. A query that would pass it
+    /// stops and comes back pending, with what it did kept. A node without a budget is unlimited,
+    /// which is right for a small format and for a background thread, and wrong for drawing a
+    /// screen. Equality ignores the budget: the result is the same place in the same tree.
+    /// </summary>
+    /// <param name="budget">The meter; the host refills it (<see cref="KsBudget.Refill"/>) once a frame. Not thread-safe.</param>
+    public KsNode Budgeted(KsBudget budget)
+    {
+        ArgumentNullException.ThrowIfNull(budget);
+        return this.tree is null ? default : new KsNode(this.tree, this.holder!, this.position, budget);
     }
 
     /// <summary>Whether this is a node of a tree; false for <c>default</c>.</summary>
@@ -61,6 +77,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     {
         get
         {
+            using var metered = KsBudget.Install(this.budget);
             switch (this.holder)
             {
                 case KsTree:
@@ -101,6 +118,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     {
         get
         {
+            using var metered = KsBudget.Install(this.budget);
             this.Examine(out var status, out _);
             return status;
         }
@@ -111,6 +129,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     {
         get
         {
+            using var metered = KsBudget.Install(this.budget);
             this.Examine(out _, out var error);
             return error;
         }
@@ -126,6 +145,7 @@ public readonly struct KsNode : IEquatable<KsNode>
                 return KsRange.None;
             }
 
+            using var metered = KsBudget.Install(this.budget);
             switch (this.holder)
             {
                 case KsTree t:
@@ -220,6 +240,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     {
         get
         {
+            using var metered = KsBudget.Install(this.budget);
             var owner = this.TryGetObject();
             return owner is null ? 0 : owner.Definition.Seq.Count + owner.Definition.Instances.Count;
         }
@@ -249,11 +270,11 @@ public readonly struct KsNode : IEquatable<KsNode>
                 if (attribute is not null)
                 {
                     var place = attribute.IsInstance ? owner.Definition.Seq.Count + attribute.Index : attribute.Index;
-                    return new KsNode(this.tree, owner, place);
+                    return new KsNode(this.tree, owner, place, this.budget);
                 }
             }
 
-            return new KsNode(this.tree, new MissingMember(name, owner is null ? $"This node has no children, so none called '{name}'." : $"The type '{owner.Definition.Name}' has no attribute or instance '{name}'."), 0);
+            return new KsNode(this.tree, new MissingMember(name, owner is null ? $"This node has no children, so none called '{name}'." : $"The type '{owner.Definition.Name}' has no attribute or instance '{name}'."), 0, this.budget);
         }
     }
 
@@ -276,17 +297,17 @@ public readonly struct KsNode : IEquatable<KsNode>
             {
                 var array = this.TryGetArray();
                 return array is null
-                    ? new KsNode(this.tree, new MissingMember(index.ToString(CultureInfo.InvariantCulture), "The array is not there."), 0)
-                    : new KsNode(this.tree, array, index);
+                    ? new KsNode(this.tree, new MissingMember(index.ToString(CultureInfo.InvariantCulture), "The array is not there."), 0, this.budget)
+                    : new KsNode(this.tree, array, index, this.budget);
             }
 
             var owner = this.TryGetObject();
             if (owner is null || index < 0 || index >= owner.Definition.Seq.Count + owner.Definition.Instances.Count)
             {
-                return new KsNode(this.tree, new MissingMember(index.ToString(CultureInfo.InvariantCulture), "There is no such child."), 0);
+                return new KsNode(this.tree, new MissingMember(index.ToString(CultureInfo.InvariantCulture), "There is no such child."), 0, this.budget);
             }
 
-            return new KsNode(this.tree, owner, index);
+            return new KsNode(this.tree, owner, index, this.budget);
         }
     }
 
@@ -299,6 +320,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     public bool TryGetCount(out long count)
     {
         count = 0;
+        using var metered = KsBudget.Install(this.budget);
         var array = this.TryGetArray();
         return array is not null && array.TryGetCount(out count, out _) == ArrayStatus.Done;
     }
@@ -321,6 +343,7 @@ public readonly struct KsNode : IEquatable<KsNode>
     /// </summary>
     public KsEvaluation ReadValue()
     {
+        using var metered = KsBudget.Install(this.budget);
         if (this.tree is null)
         {
             return KsEvaluation.Failed("This is not a node.");
@@ -410,6 +433,8 @@ public readonly struct KsNode : IEquatable<KsNode>
     /// <summary>Whether two nodes are different places.</summary>
     public static bool operator !=(KsNode left, KsNode right) => !left.Equals(right);
 
+    internal KsBudget? Budget => this.budget;
+
     internal KsObject? TryGetObject()
     {
         if (this.tree is null || this.tree.IsDisposed)
@@ -449,7 +474,7 @@ public readonly struct KsNode : IEquatable<KsNode>
         return evaluation.IsDone && evaluation.Result.Kind == KsValueKind.Array ? evaluation.Result.AsArray() as KsArray : null;
     }
 
-    internal static KsNode ElementOf(KsTree tree, KsArray array, long index) => new(tree, array, index);
+    internal static KsNode ElementOf(KsTree tree, KsArray array, long index, KsBudget? budget) => new(tree, array, index, budget);
 
     private static string PathOf(KsObject owner)
     {
@@ -546,6 +571,9 @@ public readonly struct KsNode : IEquatable<KsNode>
                     case ArrayStatus.Incomplete:
                         status = KsNodeStatus.Incomplete;
                         return;
+                    case ArrayStatus.Pending:
+                        status = KsNodeStatus.Pending;
+                        return;
                     case ArrayStatus.PastEnd:
                         status = KsNodeStatus.Failed;
                         error = KsError.Expression($"The array has no element {this.position}.");
@@ -602,6 +630,9 @@ public readonly struct KsNode : IEquatable<KsNode>
             case PlacementState.Incomplete:
                 status = KsNodeStatus.Incomplete;
                 return;
+            case PlacementState.Pending:
+                status = KsNodeStatus.Pending;
+                return;
             case PlacementState.Failed:
                 status = KsNodeStatus.Failed;
                 error = placement.Error;
@@ -624,6 +655,7 @@ public readonly struct KsNode : IEquatable<KsNode>
         status = start.State switch
         {
             PlacementState.Incomplete => KsNodeStatus.Incomplete,
+            PlacementState.Pending => KsNodeStatus.Pending,
             PlacementState.Failed => KsNodeStatus.Failed,
             PlacementState.Absent => KsNodeStatus.Absent,
             _ => KsNodeStatus.Ready,
@@ -642,6 +674,7 @@ public readonly struct KsNode : IEquatable<KsNode>
             ValueState.Done => KsNodeStatus.Ready,
             ValueState.Absent => KsNodeStatus.Absent,
             ValueState.Incomplete => KsNodeStatus.Incomplete,
+            ValueState.Pending => KsNodeStatus.Pending,
             _ => KsNodeStatus.Failed,
         };
     }
@@ -745,12 +778,13 @@ public readonly struct KsNodeChildren : IEnumerable<KsNode>
                     return false;
                 }
 
-                this.Current = new KsNode(tree, this.owner, this.next++);
+                this.Current = new KsNode(tree, this.owner, this.next++, this.parent.Budget);
                 return true;
             }
 
             if (this.array is not null)
             {
+                using var metered = KsBudget.Install(this.parent.Budget);
                 switch (this.array.GetElementPlacement(this.next, out _, out _))
                 {
                     case ArrayStatus.Done:
@@ -759,11 +793,12 @@ public readonly struct KsNodeChildren : IEnumerable<KsNode>
                         this.done = true;
                         break;
                     default:
+                        // Not found now (not arrived, or over budget): the sequence ends here, and a new enumeration tries again.
                         this.done = true;
                         return false;
                 }
 
-                this.Current = KsNode.ElementOf(tree, this.array, this.next++);
+                this.Current = KsNode.ElementOf(tree, this.array, this.next++, this.parent.Budget);
                 return true;
             }
 

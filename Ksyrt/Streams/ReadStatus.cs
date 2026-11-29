@@ -23,4 +23,11 @@ public enum ReadStatus : byte
     /// and reads again when its input grows.
     /// </summary>
     Incomplete = 2,
+
+    /// <summary>
+    /// The read would go past the <see cref="Budgets.KsBudget"/> the calling thread is working
+    /// under: nothing was read and the stream is as it was, so the same read can be tried again
+    /// with a refilled budget. Only ever seen by a caller that installed one; never final.
+    /// </summary>
+    Pending = 3,
 }
