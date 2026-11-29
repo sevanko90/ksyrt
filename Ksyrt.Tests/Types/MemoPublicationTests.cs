@@ -36,10 +36,10 @@ public class MemoPublicationTests
         "KsObject.spareContext",
         "KsObject.arguments",
         "KsObject.io",
-        "<StartBits>k__BackingField",
-        "<Parent>k__BackingField",
-        "<ElementIndex>k__BackingField",
-        "<Spare>k__BackingField",
+        "KsObject.<StartBits>k__BackingField",
+        "KsObject.<Parent>k__BackingField",
+        "KsObject.<ElementIndex>k__BackingField",
+        "ScratchMemo.<Spare>k__BackingField",
 
         // KsObject.endianState: written and read with Volatile; every writer writes the same answer.
         "KsObject.endianState",
@@ -65,14 +65,14 @@ public class MemoPublicationTests
         // KsArray.walking: [ThreadStatic], the walk this thread is in the middle of; and that walk's own
         // progress record, written only by that thread.
         "KsArray.walking",
-        "<Checkpoints>k__BackingField",
-        "<Tail>k__BackingField",
-        "<NextStart>k__BackingField",
-        "<Reached>k__BackingField",
-        "<Window>k__BackingField",
-        "<StepBase>k__BackingField",
-        "<StepStarts>k__BackingField",
-        "<StepFilled>k__BackingField",
+        "KsArray+InProgress.<Checkpoints>k__BackingField",
+        "KsArray+InProgress.<Tail>k__BackingField",
+        "KsArray+InProgress.<NextStart>k__BackingField",
+        "KsArray+InProgress.<Reached>k__BackingField",
+        "KsArray+InProgress.<Window>k__BackingField",
+        "KsArray+InProgress.<StepBase>k__BackingField",
+        "KsArray+InProgress.<StepStarts>k__BackingField",
+        "KsArray+InProgress.<StepFilled>k__BackingField",
 
         // KsArray.forwardMark: a monotone hint of how far a forward pass has evaluated, advanced with Interlocked.CompareExchange and read
         // with Volatile.Read; a stale value only means evaluated elements are looked at again, whose memos are published.
@@ -92,7 +92,7 @@ public class MemoPublicationTests
                     continue;
                 }
 
-                var name = field.Name.StartsWith('<') ? field.Name : $"{type.Name}.{field.Name}";
+                var name = $"{(type.DeclaringType is null ? type.Name : type.DeclaringType.Name + "+" + type.Name)}.{field.Name}";
                 if (field.IsPrivate)
                 {
                     if (!Allowed.Contains(name))
