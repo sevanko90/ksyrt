@@ -1588,10 +1588,9 @@ product.
 
 
 The osx binaries are ad-hoc signed today (`codesign -dv` says `Signature=adhoc`), so a downloaded
-one is refused by Gatekeeper until its quarantine flag is removed. Argonaut (the sibling repository
-`BigJsonViewer`) already signs and notarises with the same Developer ID; this follows its
-`publish.yml` and `scripts/package-macos.sh`, minus what a bare command-line binary does not need
-(no `.app`, no Velopack, no installer certificate).
+one is refused by Gatekeeper until its quarantine flag is removed. Argonaut already signs and notarises 
+with the same Developer ID; this follows its `publish.yml` and `scripts/package-macos.sh`, minus what a 
+bare command-line binary does not need (no `.app`, no Velopack, no installer certificate).
 
 1. **Secrets on this repository.** ksyrt has none. Set `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`,
    `NOTARY_KEY_P8`, `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID` with `gh secret set -R
