@@ -1827,7 +1827,9 @@ levels at the default - and an outer element let go frees everything under it.
   element *n* reading element *m* finds it done; let *m* go and reading it again recurses back
   towards the start - the recursion step 5 removed for constant look-back. Without a per-element
   table of those values, which waits for a format that needs it, keeping them is the only correct
-  choice. `AnalyseRepeats` reports the kind, so a host knows which arrays these are.
+  choice. `AnalyseRepeats` reports the kind, so a host knows which arrays these are and can warn
+  when such a format is applied, as Argonaut does. Decided: left unbounded until a format at size
+  needs the table.
 - **Constant look-back is unaffected**: its stubs are seeded from the values each checkpoint and
   recent block stores, never from kept objects, so eviction loses nothing it reads.
 - **A chain through instances** (item 0).
@@ -1881,9 +1883,6 @@ levels at the default - and an outer element let go frees everything under it.
 ## Open questions
 
 - **Whether to offer Ksyrt to the Kaitai project's list of tools** once it is complete.
-- **Arbitrary look-back arrays stay unbounded** (step 10, item 6). Bounding them means a
-  per-element table of the looked-back values - 32 bytes a value, still growing with the input
-  but far below an object an element. Taken only if a format with such an array is opened at size.
 - **Whether decoded elements want a bound of their own** in `ReadOptions` rather than the fixed
   four of step 10: a host decoding many small zlib elements might keep more; one decoding large
   ones would want fewer.
