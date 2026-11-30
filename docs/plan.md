@@ -434,6 +434,7 @@ using var tree = spec.Open(input, new ReadOptions
     MaxDecodedRatio = 1000,          // default: decoded may be at most 1000x the encoded size
     SpillStore = store,              // default NoSpillStore.Instance: over the cap, the node fails
     ElementsKeptPerArray = 256,      // default 256: elements each array keeps (step 10)
+    DecodedElementsKeptPerArray = 4, // default 4: of those, how many keep their decoded bytes
 });
 ```
 
@@ -812,8 +813,8 @@ Each step ends with its tests passing and the package usable for what it covers.
    - The subcommands take `--import-dir`, since an absolute import has no other way to resolve.
 10. **Bounded caching.** An array keeps the elements queries ask for up to a bound the host sets
    when it opens a tree (`ReadOptions.ElementsKeptPerArray`), and lets the rest go; one let go is
-   read again from its block when asked. Decoded elements go with their element, at most four an
-   array; spilled ones stay with the tree. Node equality becomes structural, as its hash already
+   read again from its block when asked. Decoded elements go with their element, at most
+   `ReadOptions.DecodedElementsKeptPerArray` (4) an array; spilled ones stay with the tree. Node equality becomes structural, as its hash already
    is, so a node found again equals the one a host kept. Released as 0.2.0, before step 8 and
    before Argonaut builds its panel over node identities (its 2.2), which pins 0.1.0 until then.
    Designed in "Step 10 in detail" below.
@@ -1730,6 +1731,7 @@ megabytes to gigabytes, and so does a dump. In order:
 public sealed class ReadOptions
 {
     public int ElementsKeptPerArray { get; init; } = 256;   // per array; 0 keeps none
+    public int DecodedElementsKeptPerArray { get; init; } = 4; // per array; at most the above
 }
 ```
 
@@ -1798,9 +1800,11 @@ keeping is one compare-and-swap on the slot. Whatever was there is let go.
 - **Kept with their element, in the same slots, and let go with it.** The element's object reads
   the decoded input, so keeping one without the other saves nothing. `ProcessedStream` gains the
   element number it decodes, as `KsObject` has.
-- **At most four per array** (`RecentDecodeLimit`, like `RecentBlockLimit` and a view's four
-  blocks), or the bound if smaller: 256 buffers of 64 MB is 16 GB, and four is the order of one
-  cap. Scrolling back over more than four decoded elements decodes again, which is `Settle`'s work
+- **At most `DecodedElementsKeptPerArray` per array** (default 4), or `ElementsKeptPerArray` if
+  smaller: 256 buffers of 64 MB is 16 GB, and four is the order of one cap. It is the host's,
+  because what it can afford is that number times `DecodedMemoryCap`: a host decoding many small
+  elements keeps more, one short of memory fewer. Negative is refused, as for the element bound.
+  Scrolling back over more than that many decoded elements decodes again, which is `Settle`'s work
   off the UI thread, as the first decode was.
 - **A spilled decode is never let go.** The tree already owns its spill buffer for its life, so its
   spill list also records the processed node and stream, and a decode looks there first: found
@@ -1843,7 +1847,8 @@ levels at the default - and an outer element let go frees everything under it.
   the bound is, that a held node stays valid, and that a host showing more rows of one array than
   the bound should raise it; "What is not supported" gains the two unbounded cases of item 6.
   `KsArray.MemoryKept()` reports the elements kept too, for the tests.
-- **0.2.0**: `VersionPrefix` 0.2.0 and a `CHANGELOG.md` entry - Added `ElementsKeptPerArray`;
+- **0.2.0**: `VersionPrefix` 0.2.0 and a `CHANGELOG.md` entry - Added `ElementsKeptPerArray` and
+  `DecodedElementsKeptPerArray`;
   Changed: an array keeps at most that many elements, and `KsNode` equality is structural -
   beside the `ksyrt-mcp` entry already under Unreleased. Argonaut moves its pin before its 2.2.
   Pushing the tag is the user's decision, as for 0.1.0.
@@ -1873,8 +1878,8 @@ levels at the default - and an outer element let go frees everything under it.
   same results as with the default.
 - **Concurrency**: a background `Settle` and a reading thread over one array with a bound of 8, for
   a few seconds: every answer equals the single-threaded one, and nothing throws.
-- **Decoded elements**: an array of 100 zlib elements read in turn keeps at most four decoded
-  buffers alive (weak references); with a recording spill store and a cap below each element's
+- **Decoded elements**: an array of 100 zlib elements read in turn keeps at most
+  `DecodedElementsKeptPerArray` decoded buffers alive (weak references), at 4 and at 1; with a recording spill store and a cap below each element's
   decoded size, reading every element twice with a scroll between opens one spill buffer each.
 - **Arbitrary look-back**: such an array reads its last element right after scrolling back and
   forth, and its kept count grows with what was read - the exemption is deliberate, and the test
@@ -1883,6 +1888,3 @@ levels at the default - and an outer element let go frees everything under it.
 ## Open questions
 
 - **Whether to offer Ksyrt to the Kaitai project's list of tools** once it is complete.
-- **Whether decoded elements want a bound of their own** in `ReadOptions` rather than the fixed
-  four of step 10: a host decoding many small zlib elements might keep more; one decoding large
-  ones would want fewer.
