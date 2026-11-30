@@ -30,8 +30,8 @@ supplied by name, `Ksyrt.Storage`), with 319 of the 320 cases passing - the one 
 errors, the `ksdump`-shaped writer, thirteen gallery formats agreeing with the reference compiler
 but for three listed bugs of the reference, robustness against truncated, corrupted, random and
 arriving inputs, and a release job for `0.1.0`). And step 9, the MCP server
-(`ksyrt-mcp`, a trimmed single-file host for AIs). Next: step 8, Kaitai Struct 2.0, once 2.0
-reaches beta.
+(`ksyrt-mcp`, a trimmed single-file host for AIs). Next: step 10, bounded caching, released as
+0.2.0 before Argonaut builds its panel; then step 8, Kaitai Struct 2.0, once 2.0 reaches beta.
 
 ## Why interpret Kaitai
 
@@ -279,6 +279,11 @@ type checker finds these references statically:
 - **An arbitrary look-back** (`items[some_expression]`): unbounded, so that array is only read
   forwards from the nearest checkpoint, and opening an element can cost more.
 
+**Elements kept.** A walk keeps checkpoints, never elements. An element a query asks for is kept by
+its array, one slot per element number, up to `ReadOptions.ElementsKeptPerArray` (256 by
+default); one let go is read again from its block when asked, and gives the same answer. Designed
+in "Step 10 in detail".
+
 Counts:
 
 - **`repeat-expr`**: the count is the expression's value, known up front, even when the elements
@@ -381,13 +386,15 @@ entered in the middle:
   `TempFileSpillStore` (or its own store).
 - **A guard against decompression bombs**: decoding also stops, failing the node, once the decoded
   size passes a multiple of the encoded size.
-- **Decoded buffers are memos, kept with their attribute.** Dropping one and decoding again would
-  make a new object for the same path, which a node a host keeps as a row key would no longer
-  equal; and a tree-wide memory bound would make whether a node fails depend on what was decoded
+- **Decoded buffers are memos, kept with their attribute**: in its object, or with its element
+  for a repeat. An array lets elements go past a bound (step 10), and a decoded element goes with
+  its element and is decoded again if asked for; node equality is by path, so a host's row key
+  still finds it. A spilled decode is kept by the tree and never let go, so it is never spilled
+  twice. A tree-wide memory bound would make whether a node fails depend on what was decoded
   before it, which breaks "order never changes an answer". So the cap is per attribute and
-  deterministic, and memory grows with the processed nodes opened - each at most the cap, the
-  rest spilled or failed. Once sealed, a buffer's chunks never return to the pool: a byte value
-  may still be reading them.
+  deterministic, and memory grows with the processed nodes kept - each at most the cap, the rest
+  spilled or failed. Once sealed, a buffer's chunks never return to the pool: a byte value may
+  still be reading them.
 - **Later, only if a format needs it:** a seekable index over a deflate stream (zlib's `zran`
   technique - the decompressor's 32 KB window saved every few MB), which would let a host jump
   into the middle of a multi-GB compressed stream without storing what it decodes to.
@@ -426,6 +433,7 @@ using var tree = spec.Open(input, new ReadOptions
     DecodedMemoryCap = 64 << 20,     // default 64 MB
     MaxDecodedRatio = 1000,          // default: decoded may be at most 1000x the encoded size
     SpillStore = store,              // default NoSpillStore.Instance: over the cap, the node fails
+    ElementsKeptPerArray = 256,      // default 256: elements each array keeps (step 10)
 });
 ```
 
@@ -483,8 +491,9 @@ them:
 | a `TempFileSpillStore` | host | host - it is a store passed in, so the row above applies; dispose it after the trees that used it |
 | a `MappedInputSource` | host | host - it is the input, so the first row applies |
 | the tree, from `spec.Open(input, options)` | host | host - the tree is `IDisposable` |
-| each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when the tree is disposed, or when decoding into it fails or is stopped |
-| a decoded buffer's chunks | Ksyrt, rented from the array pool | nobody, once sealed - the memo owns them for life and they never return to the pool, since a byte value may still read them |
+| each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when the tree is disposed, or when decoding into it fails or is stopped; never when its element is let go, since the tree keeps a spilled decode for its life |
+| a decoded buffer's chunks | Ksyrt, rented from the array pool | nobody, once sealed - they never return to the pool, since a byte value may still read them; the GC frees them once no element, node or value refers to them |
+| an element an array keeps (its object, its decoded bytes) | Ksyrt, when a query asks for it | nobody - the array lets it go past `ElementsKeptPerArray` and the GC frees it once no node or value refers to it; nothing is disposed when it is let go, so nothing a node holds is freed under it |
 | `tree.Walk` (`StructureWalk`) | Ksyrt, with the tree | nobody - it holds nothing of its own; the host stops driving it before disposing the tree |
 | an index snapshot | Ksyrt, from `tree.DetachIndex()` | nobody - immutable data the host keeps as long as it likes |
 
@@ -499,9 +508,12 @@ What a host walks, deliberately UI-free:
   (typed, decoded on demand), the enum name for an enum value, its `doc`, and its `-` keys.
 - An object's **children** are its `seq` attributes in order, then its instances, each resolved
   only when asked for. An array's children are indexable as well as enumerable.
-- Nodes are cheap structs referring into the memoised graph, so a host can drop them freely.
+- Nodes are cheap structs referring into the memoised graph, so a host can drop them freely. A
+  node inside an array's element holds that element's object, so it stays valid - with what was
+  worked out through it - after the array lets the element go (step 10).
 - Each node has an **identity** that stays the same for the life of the graph - the path of
-  attribute and element numbers from the root - which a host can use as a row key.
+  attribute and element numbers from the root - and two nodes are equal exactly when their paths
+  are, whichever objects they were found through, so a host can use one as a row key.
 
 ### Specs
 
@@ -798,6 +810,13 @@ Each step ends with its tests passing and the package usable for what it covers.
      Apache-2.0 with MIT parts; its licence and notices are vendored in `Ksyrt.Mcp/Licenses` and
      ship with each release.
    - The subcommands take `--import-dir`, since an absolute import has no other way to resolve.
+10. **Bounded caching.** An array keeps the elements queries ask for up to a bound the host sets
+   when it opens a tree (`ReadOptions.ElementsKeptPerArray`), and lets the rest go; one let go is
+   read again from its block when asked. Decoded elements go with their element, at most four an
+   array; spilled ones stay with the tree. Node equality becomes structural, as its hash already
+   is, so a node found again equals the one a host kept. Released as 0.2.0, before step 8 and
+   before Argonaut builds its panel over node identities (its 2.2), which pins 0.1.0 until then.
+   Designed in "Step 10 in detail" below.
 
 "Complete" means: every conformance case is either passing or on a written list with a reason,
 the gallery formats agree with the reference compiler, and the laziness tests hold.
@@ -1680,6 +1699,191 @@ release, or the version given:
 - **Later, if asked for**: a Homebrew tap (`brew install sevanko90/tap/ksyrt-mcp`) for upgrades
   with everything else; another repository to keep, so not by default.
 
+### Step 10 in detail: bounded caching
+
+Step 5 bounded what a walk keeps; it did not bound what reading keeps. `KsArray` keeps every
+element object a query makes in a `ConcurrentDictionary`, and every decoded element in another,
+for the life of the tree. The walk is fine - it recycles its objects and keeps a checkpoint a
+block - but a host drawing rows asks for real elements with `node[i]`, and each one stays:
+scrolling through ten million MP3 frames keeps ten million objects and their memos, hundreds of
+megabytes to gigabytes, and so does a dump. In order:
+
+**0. What grows, and what does not.** Checked against the code before designing:
+
+- **Arrays are the only place reading keeps a number of objects that grows with the input.** An
+  object has one memo per attribute and instance of its type, so it keeps a spec-sized number of
+  children; everything under an element is reached through the element and goes when it goes. An
+  array's own state is bounded already: checkpoints, four recent blocks, the count, its placement.
+- **Two caches in `KsArray` grow**: `children` (element objects) and `processed` (decoded
+  elements), never trimmed, each allocating a dictionary node an entry.
+- **Spilled decodes** are kept by the tree until it is disposed. Let an element go and decode it
+  again, and it spills again into a new buffer the tree also keeps: disk would grow with
+  scrolling. Item 4 stops that.
+- **A chain through instances** (a type whose `pos:` instance is the next one of its type) keeps
+  every link followed, since each link's memo holds the next. That grows only as far as something
+  follows the chain node by node - `Locate` does not search instances - so it is left, and the
+  README says so.
+
+**1. The bound, set where the input is opened.**
+
+```csharp
+public sealed class ReadOptions
+{
+    public int ElementsKeptPerArray { get; init; } = 256;   // per array; 0 keeps none
+}
+```
+
+- **Per read, not per spec, not global**: how much a host keeps depends on what it shows, and two
+  trees over one spec (a panel and a background dump) may want different bounds. A negative value
+  is refused when set.
+- **256 by default**: a few screens of rows, so a window of consecutive rows never evicts itself
+  (item 2), and small enough that an array nested in an element costs at most 256 × 256 elements
+  kept (item 5). A host with its own row cache - Argonaut keeps rows by node identity, as its JSON
+  view keeps rows from its index - needs Ksyrt's only between asking for a row and drawing it.
+- **0 keeps none**: every query reads its element again. Slow, never wrong, and what the suites
+  run with to prove it (Tests).
+
+**2. The policy: one slot per element number, replaced on collision.** An array keeps a
+`KsObject?[]` of at most `ElementsKeptPerArray` slots. Element `i` lives in slot `i % length`, and
+an object knows its own number (`ElementIndex`), so a lookup is one read and a comparison, and
+keeping is one compare-and-swap on the slot. Whatever was there is let go.
+
+- **Bounded and allocation-free by construction.** No list, no counters, no timestamps. A hit
+  allocates nothing; a miss allocates the element's object and nothing to keep it, where the
+  dictionary allocated a node an entry.
+- **A window of consecutive elements no longer than the bound never collides with itself**, which
+  is how rows are drawn and how a dump or `Locate` following the caret moves.
+- **Lock-free, like every memo**: the UI's reads and a background `Settle` publish into the same
+  slots by compare-and-swap. While an element is kept, the first object published for it is the
+  one every reader gets; a race with an eviction can make a second, which is harmless (item 3).
+- **The slots grow to the bound**, doubling from 16 as higher elements are asked for, so an array
+  of three elements does not cost 256 slots. Growing replaces the array by compare-and-swap and
+  copies what fits; an entry lost to a race is only an eviction.
+- **Rejected**: LRU needs a list updated on every hit, so a lock or a shared write per read
+  between the UI and the background; clock needs a reference bit written on every hit and a hand;
+  a ring of the last *n* kept needs a search, or a second index kept consistent with it. Each is
+  more code for a better hit rate on access a host does not make, and a miss costs placing one
+  element from a recent block or its checkpoint.
+- Two elements whose numbers differ by a multiple of the length evict each other. Every answer is
+  still right; each costs a re-read, and the README says the bound should cover what a host shows
+  of one array at once.
+
+**3. A node a host holds, and identity.**
+
+- **A node of an element** is the array and the number, not the object, so it finds the element
+  again whether kept or made anew.
+- **A node of anything inside an element** holds the element's object, so it stays valid after
+  the array lets the element go - the GC keeps the object for the node - and keeps everything
+  worked out through it, a `Settle` of it included. Nothing is disposed on eviction, so nothing a
+  node holds is freed under it.
+- **Two objects for one place are safe.** Every memo is a pure function of the bytes and the spec,
+  written once, so a second object works out the same answers - the look-back stubs of step 5
+  already make a second object for an element beside the one its array keeps. The spec cannot tell
+  them apart: Kaitai has no equality of user-type objects (the checker's comparison domains have
+  none), so no expression observes object identity.
+- **Node equality becomes structural**: the same tree and the same names and element numbers from
+  the root, found by walking the holders' container chains, with reference equality of the
+  holders first so an equal node usually costs one comparison, and no allocation. `GetHashCode` is
+  structural already but `Equals` compares holders by reference, so a node found again after an
+  eviction would hash equal and compare unequal, and a host's row dictionary would miss. This is
+  the change a host sees, and why the release is 0.2.0.
+- **`Settle` and eviction.** What a `Settle` publishes into an element is found by the next query
+  while the element is kept, and through any node the host keeps inside it. A host settles what it
+  draws, a window of rows the bound keeps; one that shows more rows of one array than the bound
+  sees settled rows go pending and settles them again - wasted work, never a wrong answer.
+
+**4. Decoded elements.** An element of a processed attribute holds its decoded bytes: a view's few
+64 KB blocks, or a buffer of up to `DecodedMemoryCap`.
+
+- **Kept with their element, in the same slots, and let go with it.** The element's object reads
+  the decoded input, so keeping one without the other saves nothing. `ProcessedStream` gains the
+  element number it decodes, as `KsObject` has.
+- **At most four per array** (`RecentDecodeLimit`, like `RecentBlockLimit` and a view's four
+  blocks), or the bound if smaller: 256 buffers of 64 MB is 16 GB, and four is the order of one
+  cap. Scrolling back over more than four decoded elements decodes again, which is `Settle`'s work
+  off the UI thread, as the first decode was.
+- **A spilled decode is never let go.** The tree already owns its spill buffer for its life, so its
+  spill list also records the processed node and stream, and a decode looks there first: found
+  again, never spilled twice. The list is scanned, which is fine for entries that cost 64 MB each;
+  a tree that never spills still allocates nothing for it.
+- **The argument against a tree-wide bound does not apply to eviction.** A tree-wide *memory*
+  bound on decoding was rejected because whether a node *failed* would depend on what was decoded
+  before it. Eviction fails nothing: an element let go is read again and gives the same answer, so
+  order changes what a query costs, never what it answers. The cap stays per attribute for that
+  reason; the eviction bound is per array for another (item 5).
+
+**5. Per array, not per tree.** A tree-wide bound would be as deterministic (item 4), and
+tighter. It is not taken because it needs one structure every array shares, contended by the UI
+thread and `Settle`, with eviction reaching into other arrays - a lock or a lock-free LRU, both
+more code than a slot array each. A host scrolls one array at a time, which a per-array bound fits.
+The price is nesting: an array inside an element keeps its own up to the bound, so the worst case
+is the bound to the power of how deeply the arrays a host has opened nest - 65,536 elements for two
+levels at the default - and an outer element let go frees everything under it.
+
+**6. What is not bounded, on purpose.**
+
+- **An array with an arbitrary look-back keeps every element it opens**, as now. Its forward pass
+  (`ForwardTo`) leaves each element's looked-back value instances in that element's object, so
+  element *n* reading element *m* finds it done; let *m* go and reading it again recurses back
+  towards the start - the recursion step 5 removed for constant look-back. Without a per-element
+  table of those values, which waits for a format that needs it, keeping them is the only correct
+  choice. `AnalyseRepeats` reports the kind, so a host knows which arrays these are.
+- **Constant look-back is unaffected**: its stubs are seeded from the values each checkpoint and
+  recent block stores, never from kept objects, so eviction loses nothing it reads.
+- **A chain through instances** (item 0).
+- **The walk's own state** - checkpoints, recent blocks, the block being stepped, look-back
+  states - is bounded already and unchanged.
+
+**7. Words and the release.**
+
+- `KsDump`'s comment and the README's "a dump keeps the objects it reaches" go: a dump keeps at
+  most the bound per array. The README's "Large arrays" bullet and "Budgets and threads" say what
+  the bound is, that a held node stays valid, and that a host showing more rows of one array than
+  the bound should raise it; "What is not supported" gains the two unbounded cases of item 6.
+  `KsArray.MemoryKept()` reports the elements kept too, for the tests.
+- **0.2.0**: `VersionPrefix` 0.2.0 and a `CHANGELOG.md` entry - Added `ElementsKeptPerArray`;
+  Changed: an array keeps at most that many elements, and `KsNode` equality is structural -
+  beside the `ksyrt-mcp` entry already under Unreleased. Argonaut moves its pin before its 2.2.
+  Pushing the tag is the user's decision, as for 0.1.0.
+
+**Tests**, beside each piece's own:
+
+- **Retention**: an array of 1,000,000 elements of a small user type, each read through
+  `root["records"][i]["x"]` with the nodes dropped, and a `WeakReference` to each element's object:
+  after a full collection at most `ElementsKeptPerArray` are alive, at 256 and at 1. Scrolling back
+  to element 0 and forward again keeps it so, and every value read the second time equals the first.
+- **Memory**: the same scroll, `GC.GetTotalMemory(true)` before and after, stays under a ceiling
+  that does not depend on the count (the bound's objects and the walk's checkpoints); today it grows
+  with every element.
+- **Allocation**: reading a kept element's value allocates nothing
+  (`GC.GetAllocatedBytesForCurrentThread`, in the steady state as the walk tests measure); scrolling
+  allocates per element only its object, and nothing for keeping it.
+- **Counting input**: element 0 read again after scrolling past 10,000 reads only its own bytes,
+  placed from its checkpoint, never from the array's start.
+- **A held node**: a node of `records[5]["payload"]` kept through a scroll past 10,000 still reads
+  the same and its object is alive; `records[5]["payload"]` found again is another object (checked
+  internally), equal to it with the same hash, and a `Dictionary<KsNode, …>` keyed by the first
+  finds the second.
+- **Equality**: nodes are equal exactly when their paths are, across eviction, pending parents,
+  look-back stubs and processed streams; comparing allocates nothing.
+- **Nothing changes an answer**: the conformance runner, lazy equals eager (random orders and
+  random budgets) and the gallery agreement run again with `ElementsKeptPerArray = 0` and give the
+  same results as with the default.
+- **Concurrency**: a background `Settle` and a reading thread over one array with a bound of 8, for
+  a few seconds: every answer equals the single-threaded one, and nothing throws.
+- **Decoded elements**: an array of 100 zlib elements read in turn keeps at most four decoded
+  buffers alive (weak references); with a recording spill store and a cap below each element's
+  decoded size, reading every element twice with a scroll between opens one spill buffer each.
+- **Arbitrary look-back**: such an array reads its last element right after scrolling back and
+  forth, and its kept count grows with what was read - the exemption is deliberate, and the test
+  says so.
+
 ## Open questions
 
 - **Whether to offer Ksyrt to the Kaitai project's list of tools** once it is complete.
+- **Arbitrary look-back arrays stay unbounded** (step 10, item 6). Bounding them means a
+  per-element table of the looked-back values - 32 bytes a value, still growing with the input
+  but far below an object an element. Taken only if a format with such an array is opened at size.
+- **Whether decoded elements want a bound of their own** in `ReadOptions` rather than the fixed
+  four of step 10: a host decoding many small zlib elements might keep more; one decoding large
+  ones would want fewer.
