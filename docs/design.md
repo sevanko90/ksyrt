@@ -1,0 +1,708 @@
+# Ksyrt design
+
+How Ksyrt works, as it stands. What is left to build is in [plan.md](plan.md); how it got here,
+step by step, is in [history.md](history.md).
+
+## Why interpret Kaitai
+
+- **The language is specified and documented by someone else**, with a gallery of ready-made
+  formats and a web IDE people already write them in. Ksyrt documents only where it differs.
+- **It is declarative and has no side effects.** No variables, no loops but `repeat`, nothing
+  whose result depends on the order things are read in. So reading a field when it is asked for
+  gives exactly what reading everything up front would - laziness is safe, not an
+  approximation. The imperative template languages (010 Editor, ImHex) cannot promise that,
+  which is why both are eager, or lazy only where a size is declared.
+- **The reference implementation is a compiler**, generating parsers whose constructors read
+  every `seq` field up front. That is a choice of the generated code, not of the language. A
+  runtime is free to read a field only when it is asked for, and is the only way for an app to
+  load a format a user picks without compiling code.
+- **The compiler is GPLv3** and is never shipped: it runs only in the test tooling, to produce
+  the outputs Ksyrt is compared against. The per-language runtimes are MIT, and Ksyrt follows
+  their semantics. Gallery formats carry their own licences.
+
+## The input
+
+```csharp
+public interface IBinaryInput
+{
+    long AvailableLength { get; }
+    bool LengthSettled => true;
+    ReadOnlySpan<byte> GetContiguousSpan(long offset, int maxLength);
+    int CopyTo(long offset, Span<byte> destination);
+}
+```
+
+A span is **up to** what was asked for, short at an internal boundary, empty at the end;
+`CopyTo` crosses boundaries. What Ksyrt does with the two growth members:
+
+- **It never waits.** A read past `AvailableLength` on an unsettled input is **incomplete** (a
+  state of its own, "not yet arrived"); on a settled input it is the end-of-stream error Kaitai
+  defines. The host reads again when its input grows.
+- **It reads `LengthSettled` before `AvailableLength`**, every time it needs both.
+- **Reads take spans and copy only when they must**: an integer is read from
+  `GetContiguousSpan` and, when that comes back short, from a `stackalloc` buffer through
+  `CopyTo`.
+
+## Why not read through the C# runtime's `KaitaiStream`
+
+Kaitai's stream API is the contract every runtime follows, and the C# runtime implements it
+(`KaitaiStream`, MIT, in `kaitai_struct_csharp_runtime`). Its **semantics** are adopted exactly;
+its **class** is not the reading layer, because it is built for a compiled parser reading once,
+in order, from a `System.IO.Stream`:
+
+- **One mutable cursor.** It is a `BinaryReader`: a position on the base stream plus bit-reading
+  state. A lazy graph is read out of order, from a UI thread and a background `Settle` at once,
+  so every read would be a seek on shared state. Ksyrt's stream is a value type carrying its own
+  position, so nothing is shared.
+- **It allocates on every read of bytes.** `ReadBytes` returns a new `byte[]`, terminated reads
+  gather into a `List<byte>`, and generated parsers open a sized sub-stream by reading its bytes
+  into an array and wrapping that. A 2 GB blob is a 2 GB copy, and over 2 GB it cannot be an
+  array at all. Ksyrt's sub-stream is a window on the input.
+- **It reads a `Stream`, not an input that may still be growing.** `IsEof` compares against
+  `BaseStream.Length`, so a download still arriving would look ended.
+
+What is taken from it, credited in `THIRD-PARTY-NOTICES.txt`:
+
+- **The reading rules, ported to spans**: big- and little-endian bit reads, byte reads aligning
+  to the next byte and dropping partial bits, end-of-stream counting pending bits as data, the
+  terminator flags (include, consume, error at end of stream), `process_xor`,
+  `process_rotate_left`, `process_zlib`, and the integer helpers (`Mod`, byte-array comparison).
+- **A test oracle**: the runtime's NuGet package (`KaitaiStruct.Runtime.CSharp` 0.11.0),
+  referenced by `Ksyrt.Tests` only, reads the same random bytes as Ksyrt's stream, for every
+  primitive, bit width and terminator combination, and the two must agree. That release does
+  not yet align to a byte inside its byte-oriented reads (the runtime's main branch does, and
+  0.11's generated code calls `AlignToByte` before each), so the oracle aligns explicitly before
+  them; Ksyrt follows the main branch.
+
+## Layout
+
+Folders by the language's features, each owning its keys, their checking and their reading
+(CLAUDE.md). The shared base, which every feature builds on:
+
+| Folder | Holds |
+|---|---|
+| `Input` | `IBinaryInput`, `MemoryInput`, and the test inputs' production counterparts if any |
+| `Streams` | the stream window value type; primitives, bit reads, terminated bytes, encodings |
+| `Specs` | a `.ksy` loaded: the YAML read into keys with their lines and columns, `meta`, diagnostics, specs built in code, the `-` keys kept |
+| `Expressions` | the expression language: parsing, types, evaluation, `KsValue` |
+
+The features:
+
+| Folder | Holds |
+|---|---|
+| `Types` | user types resolved, parameters, and the static size analysis |
+| `Attributes` | a `seq` attribute: `type`, `size`/`size-eos`, `if`, `contents`, `valid`, `switch-on`, enums |
+| `Repeats` | `repeat: expr / until / eos`, how each repeat's elements are found, element lookup, the checkpoint table and its look-back state |
+| `Instances` | value instances and positioned instances |
+| `Processing` | `process:`, the built-in processors, custom processors, the decoded-size cap |
+| `Imports` | `meta/imports` and `IKsyImportResolver` |
+| `OpaqueTypes` | types read by host code, registered by name |
+| `Budgets` | the budget, query results (ready, failed, incomplete, pending), `KsError`, `Settle`, `StructureWalk`, `Locate` and index snapshots |
+| `Tree` | the public tree a host walks, and node identity |
+| `Dump` | the JSON writer in `ksdump`'s shape |
+
+Out of the way of both, consumed by hosts rather than by the features:
+
+| Folder | Holds |
+|---|---|
+| `Storage` | ready-made file-system implementations of the host-side contracts: `MappedInputSource`, `TempFileSpillStore` |
+
+## Design
+
+### Streams and objects
+
+A **stream** (`KsStream`) is a value type: the input, a window `[start, end)`, and a byte
+position with the bit-reading state. It is a mutable struct: reads advance the copy they are
+called on, as Kaitai's sequential reads expect, and copying it forks an independent cursor, so
+nothing is shared between readers. `size:` on an attribute opens a sub-stream over its bytes
+(`ReadWindow`), which bounds everything under it - a child can never read past it, and a type it
+does not understand is skipped cleanly. Sub-streams cost nothing but the struct; opening one
+checks that its bytes have arrived (an O(1) length check), never reads them.
+
+Every read returns a `ReadStatus` - `Done`, `EndOfStream` (final: past the window or a settled
+input, or a terminator missing with `eos-error`) or `Incomplete` (past what has arrived of an
+unsettled input) - and a read that is not `Done` leaves the stream unchanged, so it can be tried
+again once the input grows. `bytes` and `str` reads return a `ByteRange` (absolute offset and
+length), never an array; `KsEncoding.Decode` makes the string when the value is asked for. A
+`strz` in UTF-16 or UTF-32 ends at a whole aligned unit of 2 or 4 zero bytes, as in Kaitai 0.11.
+`size` with `terminator` is a terminator scan inside the sized window.
+
+An **object** is an instance of a user type at a place in a stream, with its parameters and
+parent. It holds, per attribute, a memo of what has been worked out: where the attribute starts,
+how long it is, its value. All of it is filled in on demand:
+
+- **An attribute's start** is the previous attribute's end - the one place a `seq` forces order,
+  and it needs the previous attribute's **size**, not its contents.
+- **An attribute's size** comes, cheapest first, from the static size analysis, from evaluating
+  its `size:` expression, or - only when it has neither - from parsing it to see where it stops.
+  Skipping a 2 GB `size: len` blob reads the eight bytes of `len`.
+- **An `if`, a `size`, a `switch-on` or a `repeat-expr`** that names an earlier field reads that
+  field, usually a small integer, and nothing else.
+- **A value instance** is evaluated when asked for; a **positioned instance** (`pos:`) reads at
+  its place when asked for - lazy by the language's own definition, and what ZIP's central
+  directory and ISO's sector pointers are made of.
+
+Memos are written once with an immutable result, and every result is a pure function of the
+bytes and the spec, so two threads can only duplicate work, never disagree. No locks on the read
+path.
+
+### Expressions
+
+Kaitai's expressions are statically typed, so each is parsed and checked once and evaluated any
+number of times (`KsExpression.Compile`, then `Evaluate`). Evaluating re-parses nothing, looks
+nothing up by name, and allocates nothing for an integer or boolean result - a `repeat-until`
+condition run a million times is a million walks of a small tree.
+
+- **Parsing** (`ExpressionParser`) gives a syntax tree whose every node records its offset and
+  length in the text; `ExpressionDiagnostic.PositionIn` maps an offset to the `.ksy` line and
+  column through the `SpecScalar` it came from (exactly for plain and single-quoted scalars on
+  one line and for double-quoted ones without escapes; to the line for block scalars). A parse
+  error is a diagnostic, never an exception. Precedence is Kaitai's grammar, which follows
+  Python's: loosest first, `? :`, `or`, `and`, `not`, one non-chaining comparison, `|`, `^`,
+  `&`, shifts, `+ -`, `* / %`, unary `-` and `~`, then postfix - so `a & 1 == 1` is
+  `(a & 1) == 1`, unlike C. Literals: integers in four radixes with `_`, floats, raw `'...'` and
+  escaped `"..."` strings, f-strings, byte-array and array literals (a literal of integer
+  literals 0..255 is a byte array), enum literals with type paths. Upper-case names are invalid
+  at parse time, as the compiler's ID check makes them. `ParseReference` parses a `type:` or
+  `process:` reference with its argument expressions.
+- **Types** (`KsType`): integers keep the width and signedness they were read as (`u1`..`u8`,
+  `s1`..`s8`, `b2`..`b64`; `b1` is a boolean), and literals and arithmetic are plain `integer`;
+  floats, booleans, strings, byte arrays, named enums, user types, arrays of any of these, the
+  stream, and `any` (a `_parent` of several types, a ternary between user types), to which only
+  `.as<T>` applies. The checker resolves names through `IExpressionScope` - what a bare name, an
+  enum path or a type path means where the expression is, implemented over the
+  resolved spec - and user-type members through `IExpressionUserType`, each to a type and a
+  slot; it resolves every operator and method against its operands' types and reports type
+  errors at the offending node. `ResultType` is what the compiler checks an `if`, a `size` or a
+  `repeat-expr` against.
+- **Values** (`KsValue`, a 32-byte struct): an integer of -2^63..2^64-1 (a 64-bit pattern and an
+  unsigned flag set only at 2^63 and above, so `s8` and `u8` both fit with one representation
+  each), a double, a bool, or a reference - a string, a byte array (an array, or a `ByteRange`
+  of an input read in place), an array (`IExpressionArray`), an enum value, a user-type object
+  (`IExpressionObject`) or a stream (`IExpressionStream`; `KsStreamValue` is one over a
+  `KsStream`). Evaluation reads bound names through `IExpressionRuntime` by slot. Failures -
+  division by zero, an index out of range, `to_i` of a non-number, a failed cast - are
+  `KsEvaluation` results with the failing node's offset; a runtime's incomplete or pending answer
+  passes through. `and`, `or` and `? :` evaluate only what decides them.
+- **Semantics where they differ from C#'s**: integer `/` rounds down (`-9837 / 13` is `-757`,
+  `expr_int_div`); `%` is the C# runtime's `Mod`, never negative, and a divisor of zero or below
+  fails (`-9837 % 13` is `4`, `expr_mod`); integers are exact over the whole range and wrap to
+  the low 64 bits read as signed outside it; signed and unsigned compare by value; bitwise
+  operators act as on infinite two's complement; `>>` is arithmetic and `<<` of 64 or more is 0;
+  strings count, index, reverse and order by code point; byte arrays order as unsigned bytes then
+  by length; `+` joins strings, byte arrays and arrays; integer `.as<uN>` truncates to the width.
+  The methods are the guide's: `to_s` (integer), `to_i` (float, boolean, enum, string with an
+  optional radix), `length`, `reverse`, `substring` (string), `length`/`size`, `first`, `last`,
+  `min`, `max`, `to_s(encoding)` (byte array, the encoding a literal resolved at check time),
+  `size`, `first`, `last`, `min`, `max` (array), `pos`, `size`, `eof` (stream); plus
+  `sizeof<T>`, `bitsizeof<T>` and `x._sizeof`.
+
+### Repeats
+
+Arrays are the large-file case - a million ZIP entries, every cluster of a film. The spec says,
+before anything is read, how each repeat's elements are found, and Ksyrt works that out once per
+repeat when a spec is opened. Cheapest first:
+
+- **Arithmetic**: elements of a fixed size. Element `i` is at `start + i × size`; constant time,
+  nothing stored.
+- **A table**: the format records where elements are (ZIP's central directory, ISO's sectors,
+  MP4's sample tables), and the spec reaches them through `pos:` instances. Constant time, no walk.
+- **A size-only walk**: variable-size elements whose size is known without parsing them (a
+  length field, `size:`). Found by walking from the start reading only those sizes - close to the
+  input's read speed.
+- **A full-parse walk**: elements whose end is found only by parsing them (a terminator, a type
+  with no size). The walk parses every element; CPU-bound, but still one forward pass. A host can
+  say so up front ("this format is read from the start").
+
+The class is public: `RepeatAccess { Arithmetic, SizeOnlyWalk, FullParseWalk }` on
+`KsNode.RepeatAccess`, and, without opening an input, `spec.AnalyseRepeats()` - every repeated
+attribute by type path and name, with its class and look-back kind. A table is not a repeat and
+has no class. A `switch-on` whose cases all have one fixed size is fixed; an `if` never is.
+
+A walk records a **checkpoint** every 1,024 elements (element number → offset, in a growable
+`long[]`), so reaching element `i` later costs a seek to the nearest checkpoint and at most 1,023
+steps. Ten million elements cost about ten thousand longs. Drawing rows asks for consecutive
+elements, so an array also keeps the starts of at most four recent 1,024-element blocks it stepped
+through (8 KB each): scrolling costs one block walk per 1,024 rows. A walk allocates nothing per
+element: it reuses one transient object per nesting level.
+
+**Look-back state.** An element whose value depends on earlier elements' values (delta encoding:
+`value: _parent.samples[_index - 1].value + delta`) cannot be decoded from its offset alone. The
+type checker finds these references statically:
+
+- **A constant look-back** (`_parent.items[_index - k].member`, `k` constant, up to 8, `member`
+  a `seq` scalar or a value instance one level deep): each checkpoint also stores the `k` values
+  the dependency reads, so a jump restarts from the nearest checkpoint with its state, and
+  stepping forward keeps a window of the last `k` elements - never a recursion to element 0.
+- **An arbitrary look-back** (any other reference to the array from its elements, or one inside
+  a switch element, a terminator, `repeat-until` or `size-eos`): read forwards from the array's
+  start, pending under a budget, and its elements are all kept (step 10). `AnalyseRepeats`
+  reports it, so a host can warn.
+
+A value instance cannot read itself through the array (`value: _parent.samples[_index - 1].value
++ delta`): the checker rejects it as a type-inference cycle, as the compiler does. An element
+reading a different instance of the elements before it is what look-back carries.
+
+**Elements kept.** A walk keeps checkpoints, never elements. An element a query asks for is kept by
+its array, one slot per element number, up to `ReadOptions.ElementsKeptPerArray` (256 by
+default); one let go is read again from its block when asked, and gives the same answer. Designed
+in [steps/10-bounded-caching.md](steps/10-bounded-caching.md).
+
+Counts:
+
+- **`repeat-expr`**: the count is the expression's value, known up front, even when the elements
+  are not.
+- **`repeat-until` and `repeat: eos`**: the count is unknown until the walk reaches the end. The
+  array reports "at least `n` so far" and whether its walk is complete.
+
+Formats are defined forwards and bytes almost never say where the thing they belong to started,
+so nothing is ever found by walking **backwards**. A later extension, only if a format needs it,
+is **resync**: scan forward from a byte offset for a valid element start (a magic number and
+`valid` checks, as MP3 frame sync does), marked as a heuristic with a Ksyrt `-` key.
+
+### Budgets
+
+Some answers are free (a fixed-size field's value) and some are a scan (the count of a
+`repeat-until` over a 4 GB file). The caller decides how much it will pay:
+
+- Every query takes a **budget** - bytes read and steps taken - and returns a result that is
+  ready, failed, incomplete or **pending**. A budget is a `KsBudget(bytesRead, steps)` carried by
+  the node: `node.Budgeted(budget)` meters that node and every node reached from it (children,
+  elements, `Locate` paths); a node without one is unlimited - right for small formats and a
+  background thread, wrong for drawing. `Refill()` once a frame. A budget belongs to one thread
+  at a time. Node equality ignores it.
+- Past the budget the work stops with its progress published, so asking again carries on.
+  **Pending is never memoised**, like incomplete: an expression meeting a pending operand is
+  pending, not failed.
+- A budget too small to finish one element, or one block of look-back steps, never makes
+  progress; such a node needs `Settle`.
+- **`tree.Settle(node, stopping)`** does a node's pending work with no budget, synchronously,
+  checking `stopping` at every step: its value for a scalar, its end for an object, its count and
+  end for an array - not its descendants. It returns `Done`, `Incomplete` (the host waits for the
+  input and calls again) or `Stopped`, keeps everything finished before a stop, and publishes
+  through the memos, so a later budgeted query finds it done.
+
+### Walks and indexes: Ksyrt produces them, the host runs them
+
+A walk's checkpoints are an index of the input, and an index has two halves that belong to
+different owners:
+
+- **What is recorded** - where element `n` starts, and its look-back state - needs the spec
+  evaluated, so only Ksyrt can produce it. The checkpoints live in Ksyrt's graph, because that is
+  what an element lookup reads.
+- **Running the scan** - a background thread, cancellation, joining before the input is released,
+  waiting for a growing input, progress, keeping the result across reopenings - is the host's.
+  Ksyrt has no threads, and a host such as Argonaut already has all of it.
+
+So Ksyrt offers a walk that can be resumed, with no thread of its own:
+
+```csharp
+public sealed class StructureWalk          // tree.Walk: every walked repeat, in input order
+{
+    /// One bounded slice, on whatever thread calls it. Progressed: call again. Complete: every
+    /// repeat is walked. Incomplete: the input has not arrived that far yet - the host waits
+    /// for it to grow (that is its decision, and it may block) and calls again.
+    WalkStatus Advance(long byteBudget, CancellationToken stopping);
+
+    long ReachedOffset { get; }            // how far the checkpoints cover, for progress
+}
+```
+
+`tree.Walk` walks every repeat on the **kept spine** - the root, and the objects of its `seq`
+attributes that are not repeated, recursively - in input order. Arrays inside an element are not
+walked: elements are transient, and `Locate` walks inside the one element it needs. `byteBudget`
+is distance covered in the input, not bytes read: a size-only walk covers a 4 MB slice reading a
+few kilobytes. It holds nothing of its own (see "Ownership").
+
+A host drives it in a loop on a background thread. Argonaut wraps it in one of its own background
+indexes; a host with no such machinery runs the same loop in a `Task`. A host that never drives it
+still works: an element past the walk comes back pending, and budgeted queries make slow progress
+on their own. Checkpoints are published as the walk goes, without locks, so a long walk becomes
+usable a part at a time.
+
+**Which node holds a byte.** A viewer asks "the caret is at byte `X`: what is there?".
+`tree.Locate(offset, budget)` answers top-down - the root attribute containing `X` (a few header
+reads), then the element of a repeat containing it (arithmetic, a table, or the checkpoints),
+then down into that element - and returns a `KsLocation`: a status (`Found`, `Pending`,
+`Incomplete`, `Outside`) and the nodes root first, each carrying the budget. Pending is when `X`
+is past where the walk has reached and the budget runs out first. Only `seq` attributes are
+searched - a positioned instance is somewhere else by definition - and it stops at a scalar, a
+string, bytes, or a processed attribute (an offset of the input cannot name a decoded byte).
+
+**Keeping an index.** `tree.DetachIndex()` returns the finished checkpoints as an immutable
+snapshot, and `ReadOptions.KeptIndex` hands one back to `spec.Open`, so a host that reopens the same
+spec over the same bytes does not walk again. A snapshot holds the spec's fingerprint (a SHA-256 of
+its YAML as `ToYaml` writes it, then each import's identity and YAML), the tree's start, and per
+walked array its checkpoints, look-back values and how its walk ended; one whose fingerprint or
+start does not match is ignored (`KsTree.AdoptedIndex` says which). Recent blocks are not kept: they
+are a cache. Ksyrt checks that the snapshot was made by the same spec; whether the bytes are the
+same is the host's to know (Argonaut keys it by origin and checks the origin's version). A snapshot
+is plain data: nothing to dispose.
+
+### Processed data and hooks
+
+`process:` says a sized attribute's bytes are encoded - `zlib`, `xor(key)`, `rol(n)`/`ror(n)`,
+or a custom processor - and its type is parsed from the *decoded* bytes, which exist nowhere in
+the input. Everywhere else Ksyrt reads through windows on the input and copies nothing; decoded
+bytes have to live somewhere. Real cases: a game save that is a small header and one zlib blob
+holding everything else, a zlib stream inside a container (SWF, PNG's `IDAT`), a save XOR'd with a
+key.
+
+- **Placing never decodes.** A processed attribute is placed from its raw size (after `pad-right`
+  and the terminator, Kaitai's order), so everything after it places as before; decoding happens
+  when its value or object is asked for.
+- **Arguments are evaluated per attribute and per element**, so `xor(_index)` works, and `_io`
+  inside is the decoded stream.
+- **Ranges under a processed attribute count in its decoded bytes.** `KsNode.DecodedFrom` is the
+  processed attribute they count in - the node itself for a processed attribute, whose own
+  `Range` is its raw bytes - and an invalid node when the range is of the tree's input. A host
+  maps a decoded range back to `DecodedFrom.Range`. `Locate` and `StructureWalk` stop at a
+  processed attribute, and snapshots record nothing under it.
+
+**Ksyrt's own one-byte transforms need no buffer.** `xor` and `rol`/`ror` (amounts modulo 8)
+decode byte *i* from input byte *i* and its position alone, so they are a **decoding view**: an
+`IBinaryInput` over the raw attribute's window that decodes a 64 KB block when a read first needs
+it and keeps at most four recent blocks, each a fresh immutable array never written after it is
+published. Memory is bounded per view, any size of attribute is readable, and it is as lazy as
+everything else.
+
+**zlib and every host processor are decoded into a buffer** - zlib because a deflate stream
+cannot be entered in the middle, a host's because its code may throw, and a view failing
+part-way would have served bytes before the failure and none after:
+
+- **Decoding runs in `Settle`**, never on a budgeted query: the node is pending until its bytes
+  are decoded and sealed, and so is its `Status`. An unbudgeted query decodes inline, which small
+  formats use. A stopped decode keeps nothing, its spill buffer included. Readers never see a
+  half-decoded buffer, which is what makes moving it from memory to a store (below) safe. Reading
+  while decoding is still running is a later refinement; the growth contract already allows it,
+  but the move would need care.
+- **In memory up to a cap**, in chunks rather than one array, so it can pass 2 GB without
+  needing one. The decoded size is not known until decoding ends, so the choice between memory
+  and a store is made on the way, not up front.
+- **Past the cap, into the host's store**, when one was passed: Ksyrt opens a spill buffer,
+  copies the chunks in, returns them to the pool and carries on appending there. The default is
+  `NoSpillStore.Instance`, which declines: the node fails with a message (`decoded size exceeds
+  64 MB`) and the rest of the tree stays readable. Ksyrt cannot know whether a caller may write
+  to disk, or where, so it never does unless asked; a host that wants spills passes a
+  `TempFileSpillStore` (or its own store).
+- **A guard against decompression bombs**: decoding also stops, failing the node, once the decoded
+  size passes a multiple of the encoded size.
+- **Decoded buffers are memos, kept with their attribute**: in its object, or with its element for a
+  repeat. An array lets elements go past a bound (step 10), keeping the decoded bytes of at most
+  `DecodedElementsKeptPerArray` of them, and a decoded element let go is decoded again if asked for;
+  node equality is by path, so a host's row key still finds it. A spilled decode is kept by the tree
+  and never let go, so it is never spilled twice. A tree-wide memory bound would make whether a node
+  fails depend on what was decoded before it, which breaks "order never changes an answer". So the
+  cap is per attribute and deterministic, and memory grows with the processed nodes kept - each at
+  most the cap, the rest spilled or failed. Once sealed, a buffer's chunks never return to the pool:
+  a byte value may still be reading them.
+- **Later, only if a format needs it:** a seekable index over a deflate stream (zlib's `zran`
+  technique - the decompressor's 32 KB window saved every few MB), which would let a host jump
+  into the middle of a multi-GB compressed stream without storing what it decodes to.
+
+The store is the host's; each buffer in it is Ksyrt's (see "Ownership" below):
+
+```csharp
+/// Where decoded bytes go once they outgrow memory. Supplied by the host and borrowed by
+/// Ksyrt, never closed by it - the host owns its lifetime.
+public interface ISpillStore
+{
+    /// A new buffer for one decoded attribute. The caller owns what this returns.
+    ISpillBuffer Open(long sizeHint);
+}
+
+/// Written once, in order, by the decoder; read afterwards like any input. Before Seal it is an
+/// input still arriving - LengthSettled is false - so Ksyrt's growth rules apply unchanged.
+public interface ISpillBuffer : IBinaryInput, IDisposable
+{
+    void Append(ReadOnlySpan<byte> bytes);   // the decoding thread only
+    void Seal();                             // LengthSettled is true from here on
+}
+```
+
+Append-only because decoding produces bytes once, in order; a buffer is then a temp file written
+sequentially and mapped on `Seal` - exactly what `TempFileSpillStore` does (below). Argonaut may
+pass its own store instead, to put spills beside its spill-to-temp-file origins.
+
+**The options belong to reading an input, not to the spec.** A loaded `.ksy` is reused across
+inputs; the cap and the store are about one read of one input, so they are passed where the two
+meet:
+
+```csharp
+using var tree = spec.Open(input, new ReadOptions
+{
+    DecodedMemoryCap = 64 << 20,     // default 64 MB
+    MaxDecodedRatio = 1000,          // default: decoded may be at most 1000x the encoded size
+    SpillStore = store,              // default NoSpillStore.Instance: over the cap, the node fails
+    ElementsKeptPerArray = 256,      // default 256: elements each array keeps (step 10)
+    DecodedElementsKeptPerArray = 4, // default 4: of those, how many keep their decoded bytes
+    Processors = registry,           // default none: custom processors by name
+    KeptIndex = snapshot,            // default none: a walk's index from an earlier tree
+});
+```
+
+### Storage helpers
+
+`Ksyrt.Storage` holds ready-made implementations of the two contracts a host otherwise has to
+write, so the common case - a file on disk, spills to the temp folder - is a line each, not a
+class each. It is
+a namespace of its own so that nothing in the core leans on it; hosts with their own byte
+sources and stores (Argonaut) never touch it.
+
+- **`MappedInputSource`** - an `IBinaryInput` over a file path, memory-mapped whole: one
+  contiguous read-only view, so every span is served whole and nothing is copied. Its length is
+  `new FileInfo(path).Length`, never the view's capacity (the OS rounds a view up to its page
+  size, and the padding would read as data). Settled from birth. `IDisposable`; whoever
+  constructs it disposes it, after every tree over it.
+- **`TempFileSpillStore`** - an `ISpillStore` whose `Open` creates a new temporary file (in
+  `Path.GetTempPath()` unless given a folder), opened with `FileOptions.DeleteOnClose` so a crash
+  leaves nothing behind on Windows and the file is unlinked on close elsewhere. Each buffer
+  appends sequentially through its `FileStream`; until `Seal` its `AvailableLength` is 0 and
+  `LengthSettled` false, so reads are incomplete under the ordinary growth rules; `Seal` flushes
+  and maps the file read-only, and reads are then served from the mapping. Disposing a buffer
+  unmaps and closes (so deletes) its file. The store is `IDisposable` as a class - not through
+  `ISpillStore` - and disposing it disposes any buffer still open, as a safety net.
+
+**The default is no store at all.** `NoSpillStore.Instance` - an `ISpillStore` that declines -
+is what `ReadOptions.SpillStore` holds unless set. It does no I/O, so it lives in the core
+(`Processing`, beside `ISpillStore`), not in `Ksyrt.Storage`, and the core never references
+`Ksyrt.Storage`. That keeps unit tests and every caller who has not opted in off the disk; a
+caller who wants spills creates a `TempFileSpillStore`, passes it, and disposes it after the
+trees that used it, like any store of its own. No temp file is created until a node first
+outgrows the memory cap.
+
+```csharp
+using var spills = new TempFileSpillStore();
+using var tree = spec.Open(input, new ReadOptions { SpillStore = spills });
+```
+
+**Custom processors** (`process: my_cipher(key)`) are registered by the dotted name a spec
+writes, in a `KsProcessorRegistry` passed in `ReadOptions.Processors`: an `IKsByteTransform`
+(byte *i* from byte *i*, the simpler interface to write) or an `IKsDecoder` (anything else,
+writing to a sink that says when to stop). Both are buffered (above). A name not registered fails
+the node, and an exception from host code fails its node with the message - the one place Ksyrt
+catches what it did not throw.
+
+**Opaque types** (`ks-opaque-types: true`) are specs supplied by name in
+`SpecOptions.OpaqueTypes`, their top-level type used with its parameters. One read by host code
+rather than by a spec is not supported.
+
+**Imports** resolve at `Load` through an `IKsyImportResolver` in `SpecOptions`, so Ksyrt never
+touches the file system; `Ksyrt.Storage.DirectoryImportResolver` is the ready-made one (relative
+to the importer's folder, absolute from each search folder in turn). Each import loads once by
+identity, so a circular import stops; one not found is a diagnostic at its entry. Names resolve
+as the compiler does: an imported spec by its `meta/id`, its nested types and enums through `::`,
+a local name winning, each type keeping its own file's `meta`. `_parent` and `_root` follow the
+generated code across specs: an object of another spec's type has no `_parent`, and its `_root`
+is itself if it is that spec's top-level type, else null. Without a resolver, each import is one
+diagnostic.
+
+### Ownership
+
+Whoever opens something disposes it, one level at a time, and nobody releases what was handed to
+them:
+
+| Object | Opened by | Disposed by |
+|---|---|---|
+| the input (`IBinaryInput`) | host | host - Ksyrt never releases it, which is why it is not `IDisposable` |
+| `ISpillStore`, passed in `ReadOptions` | host | host - it is not `IDisposable` through Ksyrt's API; Ksyrt only borrows it |
+| a `TempFileSpillStore` | host | host - it is a store passed in, so the row above applies; dispose it after the trees that used it |
+| a `MappedInputSource` | host | host - it is the input, so the first row applies |
+| the tree, from `spec.Open(input, options)` | host | host - the tree is `IDisposable` |
+| each `ISpillBuffer` | Ksyrt, through `store.Open` | Ksyrt - when the tree is disposed, or when decoding into it fails or is stopped; never when its element is let go, since the tree keeps a spilled decode for its life |
+| a decoded buffer's chunks | Ksyrt, rented from the array pool | nobody, once sealed - they never return to the pool, since a byte value may still read them; the GC frees them once no element, node or value refers to them |
+| an element an array keeps (its object, its decoded bytes) | Ksyrt, when a query asks for it | nobody - the array lets it go past `ElementsKeptPerArray` and the GC frees it once no node or value refers to it; nothing is disposed when it is let go, so nothing a node holds is freed under it |
+| `tree.Walk` (`StructureWalk`) | Ksyrt, with the tree | nobody - it holds nothing of its own; the host stops driving it before disposing the tree |
+| an index snapshot | Ksyrt, from `tree.DetachIndex()` | nobody - immutable data the host keeps as long as it likes |
+
+The host must keep the input and any store it passed alive until it has disposed the tree.
+
+### The public tree
+
+What a host walks, deliberately UI-free:
+
+- A **node** has a name, a kind (scalar, string, byte array, object, array), its type as text, its
+  range (offset, size if known, and a bit offset and width for bit fields), its stream, its value
+  (typed, decoded on demand), the enum name for an enum value, its `doc`, and its `-` keys.
+- An object's **children** are its `seq` attributes in order, then its instances, each resolved
+  only when asked for. An array's children are indexable as well as enumerable.
+- Nodes are cheap structs referring into the memoised graph, so a host can drop them freely. A
+  node inside an array's element holds that element's object, so it stays valid - with what was
+  worked out through it - after the array lets the element go (step 10).
+- Each node has an **identity** that stays the same for the life of the graph - the path of
+  attribute and element numbers from the root - and two nodes are equal exactly when their paths
+  are, whichever objects they were found through, so a host can use one as a row key.
+- An object's and the root's range have no end (`KsRange.Length` is -1), and a `str` node's
+  length is known only by decoding it; both are candidates for the API.
+
+**Checking and dumping.** Loading is lazy, so most errors of types and expressions surface when
+an attribute is compiled. `KsySpec.Check()` compiles every attribute and instance eagerly and
+returns them, each at its key's line and column - what a host's "check spec" calls. `KsDump`
+writes a tree as JSON in exactly `ksdump`'s shape (members sorted by name, bytes as upper-case
+hex pairs, an enum as `<enum>_<member>`), streaming, under the node's budget, with a pending or
+incomplete node as a marker and a failed one as its error; a dump keeps every object it reaches,
+as any read does.
+
+### Specs
+
+`KsySpec.Load` takes the file's text (a `string`, a `TextReader`, or a `Stream` of UTF-8 or
+BOM-marked UTF-16/32): a spec is a few kilobytes read once, and YamlDotNet's parser reads
+characters, so a UTF-8 span API would only decode first.
+
+- **The YAML is read from YamlDotNet's parsing events** (MIT), not its deserializer (reflection,
+  which trimming and AOT cannot see) and not its representation model (`YamlStream` keeps keys in
+  a dictionary, so a duplicate key throws rather than being reported, and its tree would only be
+  copied). The events give positions, styles and order directly, and a syntax error part-way
+  keeps everything read before it.
+- **A positioned tree**: `SpecMap` (keys in file order, unique, a lookup scanning a small map and
+  hashing a large one), `SpecList` and `SpecScalar`, each with its 1-based line and column. A
+  scalar keeps its text and its style; `Resolution` says what YAML's core schema makes of it
+  (only a plain scalar is an integer, a boolean or null, so `0x10` and `"0x10"` differ), with
+  Kaitai's integer forms (`0x`, `0o`, `0b`, `_`) and `Int128` so `s8` and `u8` enum values both
+  fit. Keys starting with `-` are ordinary entries, listed by `ExtensionEntries`, never rejected.
+  Aliases resolve to their anchor's node.
+- **The structure, not the meaning**: `SpecType` (the top level, named by `meta/id`, and nested
+  `types` with their parent), its `meta`, `doc`, `doc-ref`, `to-string`, `params`, `seq` in order,
+  `instances` and `enums` in file order. Each attribute, instance and parameter is its positioned
+  map: the features read their own keys from it, and the structure checks only key *names*
+  against Kaitai's JSON schema for `.ksy` (plus `parent`, which the compiler has and the schema
+  lacks), node kinds, identifiers, and that fields and enum numbers are unique. `meta` is read in
+  full (`SpecMeta`): `endian` fixed or switched, the switch's `switch-on` and `cases` kept as
+  positioned scalars for the expressions step; `encoding` is kept as text for the strings feature
+  to check.
+- **Diagnostics** (`SpecDiagnostic`: a `SpecProblem`, a position, a message) are collected, never
+  thrown, and a bad part skips only itself.
+- **Built in code**: `SpecTypeBuilder` (with `SpecMapBuilder` for any map's keys and
+  `SpecEnumBuilder`) produces the same tree a file loads to, minus positions, and goes through the
+  same checks (`KsySpec.FromDocument`), so every feature reads a built spec exactly as a file.
+  Argonaut will use it to translate C and C# structs, when it brings them back.
+- **Written back out** (`ToYaml`) through YamlDotNet's emitter in Kaitai's layout, keeping order
+  and styles, `\n` line ends everywhere; comments are not kept. A written spec loads back to the
+  same content (`SameContent`: positions and meaning-neutral quoting ignored).
+
+### Language versions
+
+Kaitai Struct 2.0.0-alpha.1 (2026-11-26) breaks the language in a few places; everything else it
+changes also goes into the next 1.x release. So there are two languages, and 0.x and 1.x are one
+of them:
+
+```csharp
+public enum KsLanguage { V1, V2 }    // V1: 0.x and 1.x, which agree
+```
+
+**What 2.0 changes, for an interpreter** (from the announcement and the compiler's release notes;
+re-check against the final release):
+
+- **Enums** declare their underlying integer type in `type` and list their entries under
+  `values`; the 0.x form (a bare map of numbers to names) is rejected. An enum's values must fit
+  its type, and a field may use an enum only if its integer type fits the enum's. Enums gain
+  `doc` and `doc-ref`.
+- **Integer typing in expressions.** A literal takes the smallest type that fits (0..127 `s1`,
+  128..255 `u1`, then the first of `s4`, `u4`, `s8`, `u8`); operands narrower than 32 bits are
+  promoted to `s4` (except in `?:`); mixing a signed operand with `u4` or `u8` is an error, except
+  `s8` with `u4`; negating an unsigned value, a literal outside 64 bits, and a constant shift past
+  the promoted width are errors. Only a plain literal takes its type from its value (`~1` is
+  `s4`).
+- **Bit fields** (`bX`) are stored in the smallest unsigned type that fits (`b12` is `u2`), not
+  `u8`. This changes results, not only what compiles: a 0.11 spec doing 64-bit arithmetic on a
+  `b12` can compile under 2.0 and mean something else.
+- **Not a change for an interpreter**: byte-aligned reads after bit reads now align in the
+  runtimes rather than in generated code. The semantics are the same, and Ksyrt already does what
+  the generated code did.
+- **Imports**: the compiler no longer bundles the format library, so an absolute import
+  (`/common/vlq_base128_le`) resolves only through the host's import resolver.
+
+**The language belongs to the spec, not to an input.** It changes how a spec compiles - the enum
+reader, the checker's integer rules, a bit field's type - and a spec is loaded once and opened
+over many inputs. So it is decided at `KsySpec.Load`, never at `Open`:
+
+```csharp
+var spec = KsySpec.Load(text, new SpecOptions { AssumedLanguage = KsLanguage.V1 });
+spec.Language          // what the spec is read as
+spec.LanguageSource    // Declared, Inferred or Assumed: where that came from, for a host to show
+```
+
+**Which language a spec is read as**, first answer wins:
+
+1. **`meta/ks-version`, when present.** In 0.x it is the minimum compiler version the spec
+   needs, so below 2 is V1 and 2 or above is V2. (To confirm against 2.0's documentation or
+   compiler source: neither the announcement nor the release notes say what `ks-version` means in
+   2.0, whether it becomes required, or what its absence means.)
+2. **The spec's own syntax.** An enum with `type` and `values` can only be V2; an enum that is a
+   bare map of numbers can only be V1. Most specs have enums, so most are settled here. A spec
+   with both forms is a diagnostic, not a guess.
+3. **`SpecOptions.AssumedLanguage`**, V1 by default, because the format gallery and every spec
+   written so far is 0.x. Integer typing cannot be detected - the same expression is valid in
+   both and means different things - and that is the case the option is for.
+
+**One engine, switched where the languages differ**: the enum reader in `Specs`, a typing-rules
+object the checker and evaluator take in `Expressions`, and a bit field's storage type. Never a
+forked copy of a feature. Kaitai's test suite for 2.0 is vendored beside the 0.11 one with a pass
+list of its own, and every 0.11 conformance case keeps passing as V1.
+
+### The MCP server
+
+`ksyrt-mcp` is a host of Ksyrt that an AI drives: a Model Context Protocol server over stdio that
+opens a file with a spec and answers questions about its structure in compact text. It is a host
+like Argonaut - nothing in `Ksyrt` references it, and it reaches the runtime only through the
+public API. Projects `Ksyrt.Mcp/` and `Ksyrt.Mcp.Tests/`; folders `Sessions`, `Paths`, `Listing`,
+`Tools`, `Commands`, `Files`.
+
+- **Resident, not a process a query**, so a tree is opened once and its memos and checkpoints
+  serve every later call.
+- **Tools**: `open(file, spec_file? | spec_text?, import_dirs?)` returns a handle and the root
+  listed, with the spec's diagnostics and `Check()` first (a spec with errors still opens - its
+  broken attributes fail on their nodes, which is how a model fixes a spec it wrote); `list`
+  (to a depth, arrays windowed by `skip`/`take`); `get` (one node in full); `locate` (the path at
+  an offset); `hex` (raw bytes); `close`. A bad handle, path or argument is a tool error; nothing
+  about the file or the spec ever is - it is on its node.
+- **Paths** as `header.entries[3].name` or the node's own `/header/entries/3/name`.
+- **One line a node, not JSON** - name, type, `@offset+length`, `= value` (cut at 64 characters
+  or 16 bytes), or `absent`, `pending`, `incomplete`, `! code: message`; arrays with `count n` or
+  `count ≥ n`. A response is capped at 16,000 characters, cut at a whole line with a hint.
+- **Budgets**: each call has its own `KsBudget` (256 MB, 1,000,000 steps) and settles the one
+  node asked about for up to 10 seconds - not an object, whose end can mean walking every repeat
+  in it; `locate` settles the root. Nothing runs between calls.
+- **Sessions**: at most 16 trees open, the least recently used closed; calls on one tree run one
+  at a time under a per-session lock (the server's, not the core's), on different trees in
+  parallel. A session disposes its tree, then its input.
+- **Files**: `--root <dir>` (repeatable) restricts every path, after `..` and symbolic links; with
+  none, any readable path, said on stderr.
+- **Command line**: no subcommand runs the server; `list`, `get`, `locate`, `hex` and `check` run
+  one query and exit, with the same rendering and budgets.
+- **Published** as a single-file, self-contained, trimmed executable per platform
+  (`InvariantGlobalization`, trim analyzers failing the build, tools registered without
+  reflection); about 14 MB. CI publishes five platforms, tests three against the real binary, and
+  guards the size at 40 MB.
+- **Not yet**: an `eval` tool, a `dump` tool over `KsDump`, a `dotnet tool` package. Signing is
+  [steps/signing-and-installing.md](steps/signing-and-installing.md).
+
+## Testing
+
+Almost none of the expected values are written by hand:
+
+- **Unit tests per feature**: reading primitives in both byte and bit endiannesses, every
+  encoding, spec loading and its diagnostics, the expression language with Kaitai's
+  negative-number division and modulo.
+- **The C# runtime as an oracle for `Streams`**: random bytes through both readers, for every
+  primitive, bit width and terminator combination.
+- **Conformance with `kaitai_struct_tests`.** A `.ksy` per language feature, binary inputs, and
+  language-neutral expectations (`.kst`), each a pair of expressions - actual and expected - which
+  Ksyrt evaluates with its own expression language. Vendored in `Ksyrt.Tests/Conformance`
+  (licence checked), run by one parameterised test, with a committed list of which cases pass. A
+  newly passing case fails the build until it is listed, and a regression fails it outright, so
+  the count only grows.
+- **Agreement with the reference compiler over the gallery.** A script, run by hand in a
+  container holding the GPL compiler and `ksdump`, writes the reference JSON for each gallery
+  format and its sample files. The JSON is committed; the tests compare Ksyrt's dump with it.
+- **Laziness is tested, not trusted.** A counting input records every range read: the root of a
+  synthetic 4 GB input (generated on the fly, never on disk) reads a few bytes; element 9,000,000
+  of a fixed-size array reads only its own; skipping a sized blob reads only its length field.
+- **Lazy equals eager.** For every conformance and gallery case, opening nodes in a random order
+  gives the same dump as opening them in order.
+- **Growth**: a growing test input, settling at chosen moments, for every feature that finalises
+  something at the end of the data.
+- **Robustness**: random and truncated inputs against the gallery formats never throw out of the
+  tree API and never run past their budget.
+- **Benchmarks** (BenchmarkDotNet) for primitive reads, expression evaluation, and a repeat walk
+  per megabyte.

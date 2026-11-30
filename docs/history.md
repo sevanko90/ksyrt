@@ -1,9 +1,9 @@
 # Ksyrt history
 
 What each finished step built, and what it found on the way, kept because the reasons behind
-smaller decisions live here. `docs/plan.md` holds the current design and what is left; where the
-two differ, the plan is right. Written as each step was planned and finished, so it reads in
-the future tense in places and refers to steps by number.
+smaller decisions live here. `docs/design.md` holds the current design and `docs/plan.md` what is
+left; where history and the design differ, the design is right. Written as each step was planned
+and finished, so it reads in the future tense in places and refers to steps by number.
 
 ## The finished steps
 
@@ -936,6 +936,6 @@ tools in one line each, the line format in a short example, and the command-line
 against a node, which needs a public way to evaluate an expression in a node's scope); a `dump`
 tool over `KsDump` for a small subtree as JSON; a `dotnet tool` package for users who do have
 .NET; macOS signing and notarisation (an unsigned binary needs `xattr -d com.apple.quarantine`,
-which the README says) - its steps are in `docs/plan.md`, and it comes before the first release that ships the
+which the README says) - its steps are in `docs/steps/signing-and-installing.md`, and it comes before the first release that ships the
 server.
 
