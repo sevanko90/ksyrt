@@ -141,7 +141,23 @@ levels at the default - and an outer element let go frees everything under it.
 - **The walk's own state** - checkpoints, recent blocks, the block being stepped, look-back
   states - is bounded already and unchanged.
 
-**7. Words and the release.**
+**7. The MCP server passes them through.** An AI driving `ksyrt-mcp` knows what it is about to
+read - a few fields of a header, or every element of a huge array - and can choose for itself:
+
+- `open` gains two optional arguments, `elements_kept_per_array` and
+  `decoded_elements_kept_per_array`, defaulting to Ksyrt's. They go into the tree's
+  `ReadOptions`, so they hold for the life of the handle; changing them means opening again.
+- The tool's description says what each trades - memory against reading elements again when
+  scrolled back to - so a model can decide without reading the docs; `open`'s response states the
+  values in effect.
+- A negative value, or a decoded bound above the element bound, is a tool error saying what is
+  accepted, as for any bad argument.
+- The command line's subcommands take the same as `--elements-kept-per-array` and
+  `--decoded-elements-kept-per-array`.
+- **Tests**: through the in-memory client, `open` with both set reports them and a bad value is a
+  tool error; a subcommand with the flags gives the same listing as without.
+
+**8. Words and the release.**
 
 - `KsDump`'s comment and the README's "a dump keeps the objects it reaches" go: a dump keeps at
   most the bound per array. The README's "Large arrays" bullet and "Budgets and threads" say what
@@ -151,7 +167,7 @@ levels at the default - and an outer element let go frees everything under it.
 - **0.2.0**: `VersionPrefix` 0.2.0 and a `CHANGELOG.md` entry - Added `ElementsKeptPerArray` and
   `DecodedElementsKeptPerArray`;
   Changed: an array keeps at most that many elements, and `KsNode` equality is structural -
-  beside the `ksyrt-mcp` entry already under Unreleased. Argonaut moves its pin before its 2.2.
+  beside the `ksyrt-mcp` entry already under Unreleased, which gains `open`'s two new arguments. Argonaut moves its pin before its 2.2.
   Pushing the tag is the user's decision, as for 0.1.0.
 
 **Tests**, beside each piece's own:
